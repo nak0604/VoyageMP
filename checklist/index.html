@@ -1,0 +1,401 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>VoyageMP Two-Player Test</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<style>
+/* Layout: a single checklist column like a field test sheet; each step is a row with role tag, command, expected relay output and a result toggle. */
+:root {
+  --bg: #f3f6f7;
+  --surface: #ffffff;
+  --ink: #15212a;
+  --muted: #5b6b76;
+  --line: #d8e1e6;
+  --accent: #0f7c86;
+  --accent-soft: #e0f1f2;
+  --term-bg: #10191f;
+  --term-ink: #cfe6e3;
+  --pass: #1d7a45;
+  --pass-soft: #e2f3e8;
+  --fail: #b3362b;
+  --fail-soft: #f8e4e1;
+  --skip: #7a6a1d;
+  --skip-soft: #f4efd9;
+  --font-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0d1418; --surface: #142027; --ink: #dde8ec; --muted: #8fa3ad; --line: #24343d;
+    --accent: #3fb7bf; --accent-soft: #123138; --term-bg: #070c0f; --term-ink: #bfe0dc;
+    --pass: #5cc98a; --pass-soft: #12301f; --fail: #ef7e72; --fail-soft: #3a1a17;
+    --skip: #d8c26a; --skip-soft: #322c12; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0d1418; --surface: #142027; --ink: #dde8ec; --muted: #8fa3ad; --line: #24343d;
+  --accent: #3fb7bf; --accent-soft: #123138; --term-bg: #070c0f; --term-ink: #bfe0dc;
+  --pass: #5cc98a; --pass-soft: #12301f; --fail: #ef7e72; --fail-soft: #3a1a17;
+  --skip: #d8c26a; --skip-soft: #322c12; color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--ink); font-family: var(--font-body); font-size: 15px; line-height: 1.55;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 28px 64px;
+}
+.wrap { max-width: 860px; margin: 0 auto; display: grid; gap: 28px; }
+h1, h2 { font-family: var(--font-display); text-wrap: balance; margin: 0; letter-spacing: -0.01em; }
+h1 { font-size: clamp(1.7rem, 4vw, 2.3rem); font-weight: 700; }
+h2 { font-size: 1.15rem; font-weight: 600; }
+p { margin: 0; }
+.eyebrow { font-family: var(--font-mono); font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+header { display: grid; gap: 12px; }
+.lede { color: var(--muted); max-width: 65ch; }
+.meta { display: flex; flex-wrap: wrap; gap: 8px 18px; font-size: 13px; color: var(--muted); }
+.meta code { font-family: var(--font-mono); font-size: 12px; color: var(--ink); word-break: break-all; }
+
+.controls { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between;
+  position: sticky; top: env(safe-area-inset-top, 0px); z-index: 5; background: var(--bg); padding-block: 10px; border-bottom: 1px solid var(--line); }
+body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 10; background: var(--bg); }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--surface); }
+.seg button { font: 500 13px var(--font-body); padding: 7px 12px; border: 0; background: transparent; color: var(--muted); cursor: pointer; }
+.seg button[aria-pressed="true"] { background: var(--accent); color: #fff; }
+.progress { font-family: var(--font-mono); font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.progress b { color: var(--ink); font-weight: 500; }
+
+.phase { display: grid; gap: 12px; }
+.phase-head { display: flex; align-items: baseline; gap: 10px; }
+.phase-head .n { font-family: var(--font-mono); font-size: 13px; color: var(--accent); }
+.phase-note { color: var(--muted); font-size: 14px; max-width: 65ch; }
+
+.step { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 16px; display: grid; gap: 10px; }
+.step.is-pass { border-color: var(--pass); }
+.step.is-fail { border-color: var(--fail); }
+.step-top { display: flex; gap: 10px; align-items: flex-start; }
+.step-id { font-family: var(--font-mono); font-size: 13px; color: var(--muted); min-width: 2.6em; padding-top: 1px; font-variant-numeric: tabular-nums; }
+.step-body { display: grid; gap: 8px; min-width: 0; flex: 1; }
+.step-title { font-weight: 600; }
+.role { display: inline-block; font: 500 11px var(--font-mono); letter-spacing: 0.06em; text-transform: uppercase;
+  padding: 2px 7px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); margin-left: 6px; vertical-align: 2px; }
+.opt { background: var(--skip-soft); color: var(--skip); }
+.how { color: var(--ink); }
+.how li { margin-block: 2px; }
+.how ul { margin: 0; padding-left: 1.2em; }
+
+.cmd { display: flex; align-items: stretch; background: var(--term-bg); border-radius: 8px; overflow: hidden; }
+.cmd pre { margin: 0; padding: 10px 12px; flex: 1; min-width: 0; overflow-x: auto; color: var(--term-ink); font: 13px/1.5 var(--font-mono); }
+.cmd button { border: 0; border-left: 1px solid rgba(255,255,255,0.08); background: transparent; color: var(--term-ink); font: 500 12px var(--font-body); padding: 0 12px; cursor: pointer; }
+.cmd button:hover { background: rgba(255,255,255,0.06); }
+.expect { border-left: 3px solid var(--accent); padding: 4px 0 4px 10px; display: grid; gap: 2px; }
+.expect .label { font: 500 11px var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+.expect code { font: 12.5px/1.5 var(--font-mono); color: var(--ink); white-space: pre-wrap; word-break: break-word; }
+.warn { font-size: 13.5px; color: var(--fail); }
+
+.result { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.result .choice { font: 500 13px var(--font-body); padding: 5px 12px; border-radius: 999px; border: 1px solid var(--line); background: transparent; color: var(--muted); cursor: pointer; }
+.result .choice[data-v="pass"][aria-pressed="true"] { background: var(--pass-soft); border-color: var(--pass); color: var(--pass); }
+.result .choice[data-v="fail"][aria-pressed="true"] { background: var(--fail-soft); border-color: var(--fail); color: var(--fail); }
+.result .choice[data-v="skip"][aria-pressed="true"] { background: var(--skip-soft); border-color: var(--skip); color: var(--skip); }
+.result input { flex: 1; min-width: 12em; font: 14px var(--font-body); padding: 6px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); }
+
+button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.privacy { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 16px; display: grid; gap: 8px; }
+.privacy ul { margin: 0; padding-left: 1.2em; }
+
+.report { display: grid; gap: 10px; }
+.report textarea { width: 100%; min-height: 220px; font: 12.5px/1.5 var(--font-mono); padding: 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); resize: vertical; }
+.report-actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.primary { font: 600 14px var(--font-body); padding: 9px 16px; border-radius: 8px; border: 0; background: var(--accent); color: #fff; cursor: pointer; }
+.ghost { font: 500 13px var(--font-body); padding: 8px 12px; border-radius: 8px; border: 1px solid var(--line); background: transparent; color: var(--muted); cursor: pointer; }
+.status { font-size: 13px; color: var(--pass); }
+[data-hide] { display: none !important; }
+@media (prefers-reduced-motion: no-preference) { .step { transition: border-color 0.15s ease; } }
+@media (max-width: 520px) { .step { padding: 14px 12px; } .step-id { min-width: 2.2em; } }
+</style>
+
+<div class="wrap">
+  <header>
+    <span class="eyebrow">VoyageMP {{VERSION}} · Steam relay field test</span>
+    <h1>Two-player connection test</h1>
+    <p class="lede">Run this with one friend, each on your own PC and Steam account. It checks that the VoyageMP launcher connects you through Steam's relays (so neither of you sees the other's IP address), that the session code keeps everyone else out, and that doors, switches, machines and dropped items stay in sync. It takes about 30 minutes.</p>
+  </header>
+
+  <div class="controls">
+    <div class="seg" role="group" aria-label="Show steps for">
+      <button type="button" data-role="host" aria-pressed="false">I'm hosting</button>
+      <button type="button" data-role="friend" aria-pressed="false">I'm joining</button>
+      <button type="button" data-role="both" aria-pressed="true">Show both</button>
+    </div>
+    <span class="progress" id="progress"></span>
+  </div>
+
+  <section class="privacy" aria-labelledby="privacy-h">
+    <h2 id="privacy-h">Keep these private while testing</h2>
+    <ul>
+      <li>Send the <b>session code</b> only by direct message. Don't post it in a group chat or show it on stream. The launcher copies it to your clipboard without showing it.</li>
+      <li>The code contains the host's SteamID; that's expected and only goes to the player you invite.</li>
+      <li>When you paste results back, leave out anything that looks like a 17-digit number or an IP address. The relay is designed never to print them, so if you see one, that is itself a result worth reporting.</li>
+    </ul>
+  </section>
+
+  <div id="phases"></div>
+
+  <section class="report" aria-labelledby="report-h">
+    <h2 id="report-h">Your results</h2>
+    <p class="phase-note">Fill in the steps above, then copy this summary and send it back. Your choices are saved in this browser only.</p>
+    <textarea id="report" readonly aria-label="Results summary"></textarea>
+    <div class="report-actions">
+      <button type="button" class="primary" id="copy-report">Copy results</button>
+      <button type="button" class="ghost" id="reset">Clear my answers</button>
+      <span class="status" id="copy-status" aria-live="polite"></span>
+    </div>
+  </section>
+</div>
+
+<script>
+const PHASES = [
+  { title: "Prepare", note: "Both players do this before starting. No Python and no separate UE4SS download are needed any more.", steps: [
+    { id: "1.1", who: "both", title: "Update the game", how: ["Let Steam finish any update for The Last Caretaker so you're both on the same build."] },
+    { id: "1.2", who: "both", title: "Back up your saves",
+      how: ["Copy the folder <code>%LOCALAPPDATA%\\Voyage\\Saved\\SaveGames</code> somewhere safe. (The launcher also backs up your saves before it ever replaces one.)"] },
+    { id: "1.3", who: "both", title: "Both on VoyageMP {{VERSION}}",
+      how: ["This checklist goes with VoyageMP {{VERSION}}. The top of both players' launcher windows should say <i>VoyageMP {{VERSION}}</i>. If yours is older, click <b>Check now</b> and then <b>Update</b> in section 2."],
+      after: ["After updating, the launcher should close, open again by itself and install the new version. Please note it if it doesn't."] },
+    { id: "1.4", who: "both", title: "Install with the launcher",
+      how: ["The launcher window should find your game folder by itself (otherwise click Change...).",
+            "If section 2 has an <b>Install</b> button, click it. It should then say <i>Installed: {{VERSION}}</i>."] },
+  ]},
+  { title: "Connect", note: "Keep both launcher windows open for the rest of the test.", steps: [
+    { id: "3.1", who: "host", title: "Start hosting",
+      how: ["Pick <i>I'm hosting</i>, choose the save you'll play in <i>Save to share</i>, and click <b>Start hosting</b>.",
+            "The log should say the code was copied to the clipboard. Paste it into a direct message to your friend."],
+      expect: "[relay] Steam relay mode: direct P2P disabled (verified) - IP addresses stay hidden" },
+    { id: "3.2", who: "friend", title: "Join with the code",
+      how: ["Pick <i>I'm joining</i>, paste the code (it shows as dots) and click <b>Join</b>."] },
+    { id: "3.3", who: "both", title: "Connected through Steam's relays",
+      how: ["This is the key privacy check. Within about 20 seconds both windows should show:"],
+      expect: "Connected - relayed through Steam (IP addresses hidden)",
+      warn: "If the log says \"WARNING: Steam reported a direct (non-relayed) route\", mark this as a fail. The launcher closes that connection on purpose." },
+    { id: "3.4", who: "friend", title: "The host's save arrives",
+      how: ["If you didn't already have the host's save, the launcher offers it. Click <b>Accept the host's save</b> and wait for it to finish (close the game first if it's open).",
+            "If you already had exactly that save, it should say so instead and send nothing."] },
+    { id: "3.5", who: "both", optional: true, title: "Sending logs works",
+      how: ["The friend clicks <b>Send my logs to the other player</b>; the host clicks <b>Accept logs</b>. The host's window should say where the zip was saved (Documents\\VoyageMP\\ReceivedLogs)."] },
+  ]},  { title: "Play", note: "Click Start game in the launcher (or start it from Steam) and load the save you are sharing. Meet up somewhere in the world, for example the starting habitat. If the game closes about 10 seconds after starting (since game update 6.0, mostly on PCs with Windows Smart App Control on), add -nocef to the game's Launch Options in Steam; see the README.", steps: [
+    { id: "4.1", who: "both", title: "You can see each other",
+      how: ["Walk near the other player. You should see them as a full robot character with their backpack and suit."] },
+    { id: "4.2", who: "both", title: "Movement is animated",
+      how: ["One player walks in every direction, sprints, crouches and jumps while the other watches. The character should step, not slide. <b>Walking was broken in 0.10.1 and should be fixed, so please check it again.</b>"] },
+    { id: "4.3", who: "both", title: "A door or switch syncs",
+      how: ["Stand at the same door or light switch. One player uses it; the other should see it open, close or switch within a second. Then swap roles."],
+      note: "If you started from different saves, some objects may not match. Note which ones worked." },
+    { id: "4.4", who: "both", title: "Turning a machine on or off syncs",
+      how: ["One player turns a machine off (or to standby) from its screen or button. The other should see it change too. Then turn it back on from the other side."] },
+    { id: "4.5", who: "both", title: "Dropped items appear for the other player",
+      how: ["Stand near each other. One player drops a small stack from the inventory (for example a few batteries or a material).",
+            "Within a couple of seconds the other player should see the same item on the ground in the same place. Then swap roles."] },
+    { id: "4.6", who: "both", title: "Picking up removes it for both",
+      how: ["One player picks up the pile the other dropped. It should disappear for both of you, and only the player who picked it up gets the items.",
+            "Also try a pile that was already lying in the world from the save."] },
+    { id: "4.7", who: "both", title: "Building a machine shows for both",
+      how: ["Stand near each other. One player builds a machine from the build menu (for example a solar panel). <b>This failed in 0.10.1 and should be fixed.</b> Also try a decoration such as a chair or a coffee table (<b>a coffee table was missed in 0.15.0</b>).",
+            "The other player should see the same machine at the same spot within a few seconds. Then move it, unweld it and remove it, and check each change shows for the other player.",
+            "Machines that were already in the save are not synced, so use a new one. Please note exactly what happens when you unweld: this path hasn't been tested with real players yet."] },
+    { id: "4.8", who: "both", title: "Machines built while apart show up on reconnect",
+      how: ["The friend clicks <b>Stop</b> in the launcher. The host builds one machine and welds it down, and places a second one loose.",
+            "The friend joins again with the same code. Within about a minute both machines should appear for the friend, welded and loose as on the host, with no duplicates."] },
+    { id: "4.9", who: "both", title: "Storage boxes and crafting",
+      how: ["Both open the same storage box. One player puts a few materials in and takes something out; the other player should see the same contents within a couple of seconds.",
+            "Then one player crafts something whose materials are partly in a box nearby (within about 15 m). The materials taken from the box should be gone for both players.",
+            "Try both of you taking items from the same box at the same moment, and check the box ends up the same on both sides."] },
+    { id: "4.10", who: "both", title: "Recyclers and composters",
+      how: ["The friend throws a piece of scrap into a recycler (or puts an item in by hand). The output piles should come out of the recycler once, for both players: count them on both screens.",
+            "The host does the same with the same recycler, and both again check the output appears once on each side.",
+            "Friend: when the output appears, check that no distorted box flickers in front of you (it did in 0.10.1).",
+            "If the save has a composter with material left in it, the host turns it on. The friend's composter should look empty, and the composted output should appear once for both players."] },
+    { id: "4.11", who: "both", title: "Fishing net",
+      how: ["The host lowers a fishing net and waits for it to catch something (it catches materials every few minutes). The catch container should hold the same items for both players.",
+            "The friend takes something out of the catch container while standing next to it. It should disappear from the host's container too.",
+            "While you're both connected, only the host's net should catch: the friend's container should never gain items the host's doesn't have."] },
+    { id: "4.12", who: "both", title: "A new storage box shows for both",
+      how: ["One player builds a storage box from the build menu. (Not yet tested this way, so please note exactly what happens.) The other player should see it at the same spot within a few seconds.",
+            "Put a few materials into it; the other player's copy should hold them too. Then pick the box back up: it should disappear for the other player."] },
+    { id: "4.13", who: "both", title: "Weapons and tools from a box can't be taken twice",
+      how: ["Find a box from the save that holds a weapon, tool or other item with its own state (durability, charge).",
+            "One player takes it out. It should disappear from the other player's copy of the box. (Items like this that you put INTO a box stay only in your copy: that's expected.)"] },
+    { id: "4.14", who: "both", title: "Crafting comes out once",
+      how: ["One player crafts something at a fabricator or the food processor. When it's finished, the item should come out once, for both players.",
+            "Then the other player crafts something at the same machine and you both check again."] },
+    { id: "4.16", who: "both", title: "Elevators move together",
+      how: ["One player rides an elevator while the other watches from outside: it should move for both. Press emergency stop partway; both should stop at the same height. Then swap roles.",
+            "Then ride it together, and note whether either player floats or falls through."] },
+    { id: "4.17", who: "both", title: "Time and weather match",
+      how: ["Compare the sky, the time of day and the weather. They should match within a few seconds of connecting, and change together over the next 10 minutes or so."] },
+    { id: "4.18", who: "both", title: "The boat rides the same waves",
+      how: ["Stand on the same boat while it is moored. Watch each other: nobody should float above the deck or sink into it.",
+            "Leave it moored for this one; driving comes next."] },
+    { id: "4.19", who: "both", title: "Driving the boat moves it for both",
+      how: ["Take the mooring lines off. One player drives while the other stands on deck: the boat should move for both, and the passenger should stay on board. Then swap.",
+            "Note anything that jitters, slides or throws the passenger off."] },
+    { id: "4.20", who: "both", title: "Flying the gyrocopter",
+      how: ["One player flies while the other watches, lands, and then you swap. It should fly and land in the same place for both."] },
+    { id: "4.21", who: "both", title: "The jet ski",
+      how: ["One player places a jet ski. It should appear once for the other player too.",
+            "Ride it, then let the other player ride it. It should move for both."] },
+    { id: "4.22", who: "both", title: "Fuel, batteries and damage match",
+      how: ["On the boat, compare the charge of each battery (the extra ones too) and the level of each fuel tank. They should match within a few seconds.",
+            "The friend refuels or charges something while not driving, then repairs something damaged. The host should see both.",
+            "Drive for a few minutes, then compare again."] },
+    { id: "4.23", who: "both", title: "A new battery on the boat",
+      how: ["One player places a battery and welds it to the boat. It should be welded in the same spot for the other player, and stay there while you drive.",
+            "Then connect it as in the next step and check that it charges for both."] },
+    { id: "4.24", who: "both", title: "Cables",
+      how: ["One player plugs in one end of a cable: the other player should see nothing yet. Plug in the second end: the cable should appear for the other player.",
+            "The other player unplugs it: it should disappear for the first. Try power and fuel, and swap roles."] },
+    { id: "4.25", who: "both", title: "Enemies match",
+      how: ["Find an enemy together. It should be in the same place and move the same way for both of you.",
+            "Both hit it. Its health should drop for both, and it should turn on whoever is closer or hit it last. Note whether you each see it attack the other.",
+            "Kill it: it should die for both. Then one player takes the body apart: it should be gone for the other."] },
+    { id: "4.26", who: "both", title: "Swarms",
+      how: ["Each player's swarm moves by itself, so it won't match exactly. Kill some: a similar number should disappear for the other player.",
+            "Destroy an egg sack: it should be destroyed for both."] },
+    { id: "4.15", who: "friend", title: "Rejoining catches you up",
+      how: ["Close your game (keep the launcher connected). The host opens or closes a door and flips a switch nearby.",
+            "Start the game again and load your save. Within a few seconds those doors and switches should match the host's."] },
+  ]},
+  { title: "Security checks", note: "Quick checks that strangers stay out and that nothing private shows up.", steps: [
+    { id: "5.1", who: "friend", title: "A wrong code is refused",
+      how: ["Click Stop, then join again with one letter of the code changed."],
+      expect: "It never connects: the window keeps saying \"Connecting to the host...\" and the host sees no player.",
+      after: ["Then stop and rejoin with the correct code for the next steps."] },
+    { id: "5.2", who: "both", title: "No IDs or IP addresses in the launcher log",
+      how: ["Scroll through the log at the bottom of the window. It should contain no 17-digit numbers (SteamIDs), no IP addresses and no session code."] },
+    { id: "5.3", who: "host", title: "Disconnect is detected",
+      how: ["Your friend clicks Stop. Within about 15 seconds your window should go back to \"Waiting for your friend to join\", and the log should say:"],
+      expect: "[relay:host] player timed out" },
+    { id: "5.4", who: "both", optional: true, title: "Independent IP check (optional)",
+      how: ["Only if you're comfortable telling each other your public IP addresses privately.",
+            "Open Resource Monitor (resmon), go to Network, tick powershell.exe and look at the remote addresses under Network Activity.",
+            "The other player's public IP should not be in the list. The addresses there should be Steam relay servers."] },
+  ]},];
+
+const KEY = "voyagemp-test-{{VERSION}}";
+let state = { role: "both", res: {}, notes: {} };
+try { const s = JSON.parse(localStorage.getItem(KEY) || "null"); if (s && typeof s === "object") state = Object.assign(state, s); } catch (e) {}
+function save() { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {} }
+
+const roleLabel = { host: "Host", friend: "Joining", both: "Both" };
+function esc(s) { return String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
+
+function render() {
+  const root = document.getElementById("phases");
+  root.innerHTML = PHASES.map((ph, i) => `
+    <section class="phase" aria-labelledby="ph-${i}">
+      <div class="phase-head"><span class="n">${String(i + 1).padStart(2, "0")}</span><h2 id="ph-${i}">${ph.title}</h2></div>
+      <p class="phase-note">${ph.note}</p>
+      ${ph.steps.map(st => `
+        <article class="step" data-step="${st.id}" data-who="${st.who}">
+          <div class="step-top">
+            <span class="step-id">${st.id}</span>
+            <div class="step-body">
+              <div class="step-title">${st.title}<span class="role">${roleLabel[st.who]}</span>${st.optional ? '<span class="role opt">Optional</span>' : ""}</div>
+              ${(st.how || []).length ? `<div class="how">${st.how.length > 1 ? "<ul>" + st.how.map(h => `<li>${h}</li>`).join("") + "</ul>" : `<p>${st.how[0]}</p>`}</div>` : ""}
+              ${st.cmd ? `<div class="cmd"><pre>${esc(st.cmd)}</pre><button type="button" data-copy="${esc(st.cmd)}">Copy</button></div>` : ""}
+              ${st.expect ? `<div class="expect"><span class="label">Expect</span><code>${esc(st.expect)}</code></div>` : ""}
+              ${(st.after || []).map(a => `<p class="how">${a}</p>`).join("")}
+              ${st.warn ? `<p class="warn">${esc(st.warn)}</p>` : ""}
+              ${st.note ? `<p class="phase-note">${esc(st.note)}</p>` : ""}
+              <div class="result" role="group" aria-label="Result for step ${st.id}">
+                <button type="button" class="choice" data-v="pass">Pass</button>
+                <button type="button" class="choice" data-v="fail">Fail</button>
+                <button type="button" class="choice" data-v="skip">Skip</button>
+                <input type="text" id="note-${st.id.replace(".", "-")}" placeholder="Note (exact message if something differs)" aria-label="Note for step ${st.id}">
+              </div>
+            </div>
+          </div>
+        </article>`).join("")}
+    </section>`).join("");
+  sync();
+}
+
+function visibleFor(who) { return state.role === "both" || who === "both" || who === state.role; }
+
+function sync() {
+  document.querySelectorAll(".seg button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.role === state.role)));
+  let total = 0, done = 0;
+  document.querySelectorAll(".step").forEach(el => {
+    const id = el.dataset.step, v = state.res[id];
+    const show = visibleFor(el.dataset.who);
+    if (show) el.removeAttribute("data-hide"); else el.setAttribute("data-hide", "");
+    el.classList.toggle("is-pass", v === "pass");
+    el.classList.toggle("is-fail", v === "fail");
+    el.querySelectorAll(".choice").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.v === v)));
+    const inp = el.querySelector("input");
+    if (document.activeElement !== inp) inp.value = state.notes[id] || "";
+    if (show) { total++; if (v) done++; }
+  });
+  document.querySelectorAll(".phase").forEach(ph => {
+    const any = [...ph.querySelectorAll(".step")].some(s => !s.hasAttribute("data-hide"));
+    if (any) ph.removeAttribute("data-hide"); else ph.setAttribute("data-hide", "");
+  });
+  document.getElementById("progress").innerHTML = `<b>${done}</b> / ${total} steps answered`;
+  document.getElementById("report").value = buildReport();
+}
+
+function buildReport() {
+  const lines = [`VoyageMP {{VERSION}} two-player test - role: ${state.role === "both" ? "both / not set" : roleLabel[state.role]}`];
+  let pass = 0, fail = 0, skip = 0;
+  PHASES.forEach(ph => ph.steps.forEach(st => {
+    if (!visibleFor(st.who)) return;
+    const v = state.res[st.id];
+    if (v === "pass") pass++; else if (v === "fail") fail++; else if (v === "skip") skip++;
+    const n = (state.notes[st.id] || "").trim();
+    lines.push(`${st.id.padEnd(4)} ${(v ? v.toUpperCase() : "----").padEnd(5)} ${st.title}${n ? "  | " + n : ""}`);
+  }));
+  lines.splice(1, 0, `pass ${pass} - fail ${fail} - skipped ${skip}`, "");
+  return lines.join("\n");
+}
+
+document.addEventListener("click", e => {
+  const seg = e.target.closest(".seg button");
+  if (seg) { state.role = seg.dataset.role; save(); sync(); return; }
+  const ch = e.target.closest(".choice");
+  if (ch) {
+    const id = ch.closest(".step").dataset.step;
+    state.res[id] = state.res[id] === ch.dataset.v ? undefined : ch.dataset.v;
+    save(); sync(); return;
+  }
+  const cp = e.target.closest("[data-copy]");
+  if (cp) { copyText(cp.dataset.copy, () => { cp.textContent = "Copied"; setTimeout(() => cp.textContent = "Copy", 1400); }); }
+});
+document.addEventListener("input", e => {
+  if (e.target.matches(".result input")) {
+    state.notes[e.target.closest(".step").dataset.step] = e.target.value;
+    save();
+    document.getElementById("report").value = buildReport();
+  }
+});
+function copyText(text, ok) {
+  const fallback = () => {
+    const ta = document.getElementById("report");
+    if (text === ta.value) { ta.focus(); ta.select(); document.getElementById("copy-status").textContent = "Selected - press Ctrl+C to copy"; }
+  };
+  try {
+    navigator.clipboard.writeText(text).then(ok, fallback);
+  } catch (e) { fallback(); }
+}
+document.getElementById("copy-report").addEventListener("click", () => {
+  const text = buildReport();
+  copyText(text, () => { document.getElementById("copy-status").textContent = "Results copied"; });
+});
+document.getElementById("reset").addEventListener("click", () => {
+  state.res = {}; state.notes = {}; save(); sync();
+  document.getElementById("copy-status").textContent = "Answers cleared";
+});
+render();
+</script>

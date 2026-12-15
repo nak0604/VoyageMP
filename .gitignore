@@ -1,0 +1,18 @@
+# Allowlist: everything is ignored unless listed below. Test saves (TestUser, SaveBackup_*, TestAutosave_*), logs,
+# screenshots, built zips and release folders must never be committed. The release signing key lives outside this
+# folder (%USERPROFILE%\VoyageMP-ReleaseKey) and must never be copied in here.
+/*
+!/.gitignore
+!/.gitattributes
+!/README.md
+!/mod/
+!/launcher/
+!/tools/
+!/checklist/
+!/reference/
+__pycache__/
+*.pyc
+*.zip
+*.vmpkey
+*.pfx
+*.pem
