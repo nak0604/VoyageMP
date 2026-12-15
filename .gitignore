@@ -5,6 +5,8 @@
 !/.gitignore
 !/.gitattributes
 !/README.md
+!/SECURITY.md
+!/DEVELOPMENT.md
 !/mod/
 !/launcher/
 !/tools/

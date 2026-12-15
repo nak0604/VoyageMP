@@ -42,8 +42,8 @@ $check = [IO.File]::ReadAllText("$Root\_ModDev\checklist\index.html").Replace("{
 if ($check -match '(?i)https?://|\{\{|@import|url\(') { throw "the checklist has a web address or an unfilled field in it" }
 [IO.File]::WriteAllText("$Top\launcher\checklist.html", $check, (New-Object Text.UTF8Encoding $false))
 Put "$LauncherSrc\Launch VoyageMP.cmd" "$Top\Launch VoyageMP.cmd"
-Put "$ModSrc\README.md" "$Top\README.md"
-Put "$ModSrc\SECURITY.md" "$Top\SECURITY.md"
+Put "$Root\_ModDev\README.md" "$Top\README.md"
+Put "$Root\_ModDev\SECURITY.md" "$Top\SECURITY.md"
 
 # payload: VoyageMP mod
 foreach ($f in $ModFiles) { Put "$ModSrc\$f" "$Top\payload\ue4ss\Mods\VoyageMP\$f" }
