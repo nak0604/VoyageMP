@@ -1,3 +1,4 @@
+local VMP_Timed = function(name, fn, ...) return (_G.VMP_Timed or function(_, f, ...) return pcall(f, ...) end)(name, fn, ...) end
 -- VoyageMP: vehicle sync (boats, gyrocopter, jet ski: everything that is a VoyageVehiclePawn).
 -- Every vehicle has one keeper: the player driving it, afterwards whoever drove it last, the host to begin with.
 -- The keeper's copy moves freely and is reported; the other copy is pulled along by its physics velocity, so
@@ -475,7 +476,7 @@ end
 
 function M.tick(dt)
     S.clock = S.clock + dt
-    local ok, e = pcall(step, dt)
+    local ok, e = VMP_Timed("vehicles.step", step, dt)
     if not ok then
         S.errors = S.errors + 1
         if S.lastErr ~= tostring(e) then S.lastErr = tostring(e) logf("ERROR vehicles: " .. S.lastErr) end

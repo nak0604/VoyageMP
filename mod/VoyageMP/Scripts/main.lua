@@ -940,6 +940,7 @@ local function timed(name, fn, ...)
     if d > p[2] then p[2] = d end
     return ok, e
 end
+VMP_Timed = timed   -- (global: the sync modules time their own heavy steps with it)
 local function perfFrame(t0)
     local now = os.clock()
     local d = now - t0
@@ -1030,6 +1031,9 @@ LoopInGameThreadAfterFrames(1, function()
     return false -- keep looping
 end)
 
+-- Lua's default (incremental) garbage collector sometimes paused for several milliseconds in whatever happened to run;
+-- the scans make lots of short-lived objects, which the generational collector clears in small, cheap steps.
+pcall(collectgarbage, "generational")
 os.remove(IN_FILE) -- drop stale peer data from a previous session
 pcall(readSession)
 log("loaded; io " .. OUT_FILE .. " / " .. IN_FILE)

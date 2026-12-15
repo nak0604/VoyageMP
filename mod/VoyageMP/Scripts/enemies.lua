@@ -1,3 +1,4 @@
+local VMP_Timed = function(name, fn, ...) return (_G.VMP_Timed or function(_, f, ...) return pcall(f, ...) end)(name, fn, ...) end
 -- VoyageMP: enemies.
 -- Every enemy exists in both worlds. The host pairs the two copies up. One player is the enemy's keeper: there it
 -- thinks and fights as usual (and so attacks that player); the other copy is switched off and led along. Who is
@@ -673,7 +674,7 @@ end
 
 function M.tick(dt)
     S.clock = S.clock + dt
-    local ok, e = pcall(step, dt)
+    local ok, e = VMP_Timed("enemies.step", step, dt)
     if not ok then fail(e) end
 end
 

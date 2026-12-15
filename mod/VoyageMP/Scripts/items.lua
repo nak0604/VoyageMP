@@ -1,3 +1,4 @@
+local VMP_Timed = function(name, fn, ...) return (_G.VMP_Timed or function(_, f, ...) return pcall(f, ...) end)(name, fn, ...) end
 -- VoyageMP item sync: loose item piles (AVoyageDynamicMeshActor) picked up or dropped by either player.
 --
 -- Wire lines (all untrusted on receipt):

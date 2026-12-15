@@ -1,3 +1,4 @@
+local VMP_Timed = function(name, fn, ...) return (_G.VMP_Timed or function(_, f, ...) return pcall(f, ...) end)(name, fn, ...) end
 -- VoyageMP: cables (power, fuel, water, gas, data, mooring) plugged in or unplugged during the session.
 -- A cable counts once both its ends are plugged in; one that a player still holds, or left lying with a loose end,
 -- is only theirs. Unplugging an end removes the cable for the other player.
@@ -340,7 +341,7 @@ local function take(job)
     -- a newer word on the same cable replaces one still waiting
     for i = #S.pending, 1, -1 do if samePair(S.pending[i], job) then table.remove(S.pending, i) end end
     local ok, done = true, false
-    if S.clock >= SETTLE then ok, done = pcall(attempt, job) end
+    if S.clock >= SETTLE then ok, done = VMP_Timed("cables.attempt", attempt, job) end
     if not ok then fail(done) return end
     if not done then
         -- our world is still loading, or a machine still being created here, or not loaded
@@ -418,13 +419,13 @@ function M.tick(dt)
     S.scanAcc, S.retryAcc = S.scanAcc + dt, S.retryAcc + dt
     if S.scanAcc >= SCAN_EVERY then
         S.scanAcc = 0
-        local ok, e = pcall(scan)
+        local ok, e = VMP_Timed("cables.scan", scan)
         if not ok then fail(e) end
     end
     if S.retryAcc >= RETRY_EVERY and #S.pending > 0 then
         S.retryAcc = 0
         local job = table.remove(S.pending, 1)     -- one at a time: looking up sockets takes a moment
-        local ok, done = pcall(attempt, job)
+        local ok, done = VMP_Timed("cables.attempt", attempt, job)
         if not ok then fail(done)
         elseif not done then
             if S.clock < job.till then S.pending[#S.pending + 1] = job else skip("not found here") end

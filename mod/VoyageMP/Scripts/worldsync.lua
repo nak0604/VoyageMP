@@ -1,3 +1,4 @@
+local VMP_Timed = function(name, fn, ...) return (_G.VMP_Timed or function(_, f, ...) return pcall(f, ...) end)(name, fn, ...) end
 -- VoyageMP world-state sync.
 -- Mirrors the state of interactable world objects between two single-player worlds.
 -- We sync STATE, not input: whatever changed an object locally (E-press, grab, linked switch,
@@ -277,6 +278,7 @@ end
 -- Hundreds of objects: a rescan looks at RESCAN_CHUNK of them per frame, and polling goes round all of them once per
 -- POLL_INTERVAL, a few per frame (all at once was a visible hitch).
 local RESCAN_CHUNK = 40
+local MAX_ANNOUNCED, MAX_WAIT_BUILD, WAIT_BUILD_FOR = 512, 64, 30
 local function rescanBegin()
     local wmap = {}
     if S.builds and S.builds.wireMap then
@@ -306,6 +308,18 @@ local function rescanSome(rs)
                     reg[id] = { actor = a, kind = kind, wire = wmap[a:GetAddress()] }
                     rs.ids[#rs.ids + 1] = id
                     if S.last[id] == nil then S.last[id] = safeRead(kind, a) end
+                    -- a machine WE built this session: its state is sent once as soon as we know it, in case the
+                    -- player switched it before this rescan found it (that change would otherwise never be seen)
+                    local w = reg[id].wire
+                    if w and w[1] == "m" and not S.announced[id] and S.announcedCount < MAX_ANNOUNCED then
+                        S.announced[id] = true
+                        S.announcedCount = S.announcedCount + 1
+                        local st = S.last[id]
+                        if st then
+                            S.ver = S.ver + 1
+                            S.changes[id] = { ver = S.ver, kind = kind, state = st, t = S.clock, sends = 0, wire = w }
+                        end
+                    end
                 end
             end
         end
@@ -313,6 +327,16 @@ local function rescanSome(rs)
     rs.i = stop + 1
     if rs.i <= #rs.list then return false end
     S.reg, S.ids = reg, rs.ids
+    -- states of session builds that had not been made here yet
+    local waiting = S.waitBuild
+    S.waitBuild, S.waitCount = {}, 0
+    for _, w in pairs(waiting) do
+        if S.clock - w.t < WAIT_BUILD_FOR then
+            S.waitSince = w.t
+            M.receive(w.line)
+            S.waitSince = nil
+        end
+    end
     S.stats.tracked = #rs.ids
     -- objects that just streamed in may have peer state waiting
     for id, entry in pairs(S.pending) do
@@ -353,6 +377,7 @@ function M.reset()
     S.reg, S.last, S.changes, S.remoteVer, S.pending, S.quiet = {}, {}, {}, {}, {}, {}
     S.remoteCount, S.pendingCount = 0, 0
     S.rescanAcc, S.rs, S.ids, S.pollAt = RESCAN_INTERVAL, nil, {}, 0
+    S.announced, S.announcedCount, S.waitBuild, S.waitCount, S.waitSince = {}, 0, {}, 0, nil
 end
 
 -- Called every frame while in the game world.
@@ -361,10 +386,10 @@ function M.tick(dt)
     S.rescanAcc = S.rescanAcc + dt
     if not S.rs and S.rescanAcc >= RESCAN_INTERVAL then
         S.rescanAcc = 0
-        local ok, e = pcall(rescanBegin)
+        local ok, e = VMP_Timed("worldsync.rescanBegin", rescanBegin)
         if not ok then S.rs = nil err("rescan", e) end
     elseif S.rs then
-        local ok, done = pcall(rescanSome, S.rs)
+        local ok, done = VMP_Timed("worldsync.rescanSome", rescanSome, S.rs)
         if not ok then S.rs = nil err("rescan", done) end
         if ok and done then S.rs = nil end
         if ok and done and S.wantSnapshot then
@@ -372,7 +397,7 @@ function M.tick(dt)
             if okS and S.log and n > 0 then S.log("sent deferred world snapshot (" .. n .. " objects)") end
         end
     end
-    local okP, eP = pcall(poll, math.ceil(#S.ids * math.min(dt / POLL_INTERVAL, 1)))
+    local okP, eP = VMP_Timed("worldsync.poll", poll, math.ceil(#S.ids * math.min(dt / POLL_INTERVAL, 1)))
     if not okP then err("poll", eP) end
 end
 
@@ -442,7 +467,17 @@ function M.receive(line)
     if scope ~= "" then
         -- a machine built this session: find our copy through the build sync (only its own builds resolve)
         local actor = S.builds and S.builds.lookup and S.builds.lookup(id, scope)
-        if not valid(actor) then S.stats.unknownBuild = (S.stats.unknownBuild or 0) + 1 return end
+        if not valid(actor) then
+            -- our copy of it is probably still being made: try again after the next rescans (for a while)
+            S.stats.unknownBuild = (S.stats.unknownBuild or 0) + 1
+            local wk = scope .. id
+            local old = S.waitBuild[wk]
+            if old or S.waitCount < MAX_WAIT_BUILD then
+                if not old then S.waitCount = S.waitCount + 1 end
+                if not old or old.ver <= ver then S.waitBuild[wk] = { line = line, ver = ver, t = old and old.t or S.waitSince or S.clock } end
+            end
+            return
+        end
         local okId, pid = pcall(function() return actor.PersistentComponent.PersistentUniqueId end)
         if not okId or math.type(pid) ~= "integer" or pid == 0 then S.stats.rejected = S.stats.rejected + 1 return end
         key, localId = scope .. id, pid

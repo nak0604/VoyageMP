@@ -1,3 +1,4 @@
+local VMP_Timed = function(name, fn, ...) return (_G.VMP_Timed or function(_, f, ...) return pcall(f, ...) end)(name, fn, ...) end
 -- VoyageMP build sync: machines/modules a player places during the session.
 --
 -- In this game, placing a machine = dropping its module item (which spawns the machine actor), then
@@ -266,7 +267,7 @@ local function discover()
     if not pawn then return end
     local here = pawn:K2_GetActorLocation()
     if Items then Items.refreshCarry() end
-    local okS, eS = pcall(scanSites)
+    local okS, eS = VMP_Timed("builds.scanSites", scanSites)
     if not okS then err("sites", eS) end
     for _, a in ipairs(buildActors()) do
         if valid(a) then
@@ -664,7 +665,7 @@ function M.tick(dt)
     end
     if S.discoverAcc >= DISCOVER_INTERVAL then
         S.discoverAcc = 0
-        local ok, e = pcall(discover)
+        local ok, e = VMP_Timed("builds.discover", discover)
         if not ok then err("discover", e) end
         for _, b in pairs(S.builds) do
             if b.retry then
@@ -677,7 +678,7 @@ function M.tick(dt)
     end
     if S.stateAcc >= STATE_INTERVAL then
         S.stateAcc = 0
-        local ok, e = pcall(pollStates)
+        local ok, e = VMP_Timed("builds.pollStates", pollStates)
         if not ok then err("pollStates", e) end
     end
 end

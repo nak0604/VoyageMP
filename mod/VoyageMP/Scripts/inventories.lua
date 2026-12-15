@@ -1,3 +1,4 @@
+local VMP_Timed = function(name, fn, ...) return (_G.VMP_Timed or function(_, f, ...) return pcall(f, ...) end)(name, fn, ...) end
 -- VoyageMP container sync: storage boxes and fabricator output.
 --
 -- Crafting in this game takes materials from the player's own inventory and from storage boxes nearby. Each
@@ -817,7 +818,7 @@ function M.tick(dt)
     if S.scanList or S.scanAcc >= SCAN_INTERVAL then
         if not S.scanList then S.scanAcc = 0 end
         local scans = S.stats.scanned
-        local ok, e = pcall(scanStep)
+        local ok, e = VMP_Timed("inventories.scanStep", scanStep)
         if not ok then err("scan", e) S.scanList = nil end
         if S.stats.scanned > scans and S.parkedCount > 0 and not S.isHost then
             local okP, eP = pcall(retryParked)
@@ -828,17 +829,17 @@ function M.tick(dt)
     S.procAcc = S.procAcc + dt
     if S.procAcc >= SCAN_INTERVAL then
         S.procAcc = 0
-        local ok, e = pcall(procScan)
+        local ok, e = VMP_Timed("inventories.procScan", procScan)
         if not ok then err("machine scan", e) end
     end
     if S.linked and not S.isHost and S.procCount > 0 then
-        local ok, e = pcall(sweepLeftovers)
+        local ok, e = VMP_Timed("inventories.sweepLeftovers", sweepLeftovers)
         if not ok then err("machine leftovers", e) end
     end
     if S.linked and not S.isHost then
-        local ok, e = pcall(holdNets)
+        local ok, e = VMP_Timed("inventories.holdNets", holdNets)
         if not ok then err("fishing nets", e) end
-        local okQ, eQ = pcall(clearLeftoverQueues)
+        local okQ, eQ = VMP_Timed("inventories.clearLeftoverQueues", clearLeftoverQueues)
         if not okQ then err("leftover queues", eQ) end
     end
     -- joining player: contents that stay incomplete are asked for again
@@ -855,7 +856,7 @@ function M.tick(dt)
     S.pollAcc = S.pollAcc + dt
     if S.pollAcc >= POLL_INTERVAL then
         S.pollAcc = 0
-        local ok, e = pcall(poll)
+        local ok, e = VMP_Timed("inventories.poll", poll)
         if not ok then err("poll", e) end
         if S.isHost then
             for _, r in pairs(S.recs) do

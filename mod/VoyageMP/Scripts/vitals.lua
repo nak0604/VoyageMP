@@ -1,3 +1,4 @@
+local VMP_Timed = function(name, fn, ...) return (_G.VMP_Timed or function(_, f, ...) return pcall(f, ...) end)(name, fn, ...) end
 -- VoyageMP: fuel, charge, other stored resources, and damage of vehicles and everything fixed to them
 -- (batteries, tanks, engines...). The vehicle's keeper (see vehicles.lua) has the real values and reports them; the
 -- other copy is kept at those. What the other player does by hand there (refuelling, charging, repairing, damage

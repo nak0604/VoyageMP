@@ -1,6 +1,6 @@
-﻿# The coffee table (a decoration built through a construction site), and the same while the client's game stands still:
-# what was built during a freeze must still arrive. Runs after 57 (uses its helpers).
-if (-not (Get-Command BuildViaSite -ErrorAction SilentlyContinue)) { . "$Tools\itests\57-builds-sites.ps1" }
+# The coffee table (a decoration built through a construction site), and the same while the client's game stands still:
+# what was built during a freeze must still arrive.
+. "$Tools\itest_sites_lib.ps1"
 if (-not ('VmpFreeze' -as [type])) {
     Add-Type 'using System; using System.Runtime.InteropServices; public static class VmpFreeze { [DllImport("ntdll.dll")] public static extern int NtSuspendProcess(IntPtr h); [DllImport("ntdll.dll")] public static extern int NtResumeProcess(IntPtr h); }'
 }
