@@ -20,6 +20,7 @@ local HOST_SILENT = 15          -- host quiet this long: hand the weather back t
 local CLOCK_SLACK = 0.15        -- world clock difference tolerated, seconds
 local CLOCK_MAX = 100000        -- never jump the world clock past this (float precision; hostile values)
 local CLOCK_GAP = 2.0           -- seconds between jumps; doubles while they keep being needed (a game that can't keep
+local CLOCK_FAR = 10          -- this far behind, the clock is set at once anyway (the back-off is for small drifts)
 local CLOCK_GAP_MAX = 60        -- up would otherwise be jumped, and hitch, every few seconds)
 local TIME_SLACK = 1.0          -- time of day difference tolerated, seconds
 local TIME_MAX = 1.0e9
@@ -162,7 +163,7 @@ local function applyClock(sec)
     local w, l = world(), lib()
     if not (w and l) then return end
     local mine = l:GetWorldTimeSeconds(w)
-    if sec > mine + CLOCK_SLACK and S.clock - S.lastJump >= S.jumpGap then
+    if sec > mine + CLOCK_SLACK and (S.clock - S.lastJump >= S.jumpGap or (sec > mine + CLOCK_FAR and S.clock - S.lastJump >= CLOCK_GAP)) then
         local quiet = S.clock - S.lastJump > 2 * CLOCK_GAP_MAX
         S.jumpGap = quiet and CLOCK_GAP or math.min(S.jumpGap * 2, CLOCK_GAP_MAX)
         S.lastJump = S.clock
