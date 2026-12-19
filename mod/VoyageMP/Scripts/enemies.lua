@@ -63,12 +63,11 @@ function M.reset()
 end
 
 ---------------------------------------------------------------- one enemy
-local cachedPC
 local function me()
-    if not valid(cachedPC) then cachedPC = FindFirstOf("PlayerController") end
-    if not valid(cachedPC) then return nil end
-    local b = VMP_Body(cachedPC)
-    return valid(b) and b or nil, cachedPC
+    local pc = VMP_PC()
+    if not pc then return nil end
+    local b = VMP_Body(pc)
+    return valid(b) and b or nil, pc
 end
 
 local function usable(e) return valid(e.actor) and not e.actor:IsActorBeingDestroyed() end

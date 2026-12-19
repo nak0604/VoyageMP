@@ -209,6 +209,15 @@ local MAX_CABLE_LINES = 8           -- cable lines per packet
 local MAX_VITAL_LINES = 6           -- fuel/charge/damage lines per packet
 local MAX_VEHICLE_LINES = 4         -- vehicle lines per packet
 
+-- The item asset in an inventory slot. Game update 8.0 made this field a plain object; before that it was a weak
+-- pointer that needs :Get(). Global: items.lua and inventories.lua read slots through it.
+function VMP_SlotItem(slot)
+    local item = slot.Item
+    local ok, o = pcall(function() return item:Get() end)
+    if ok then return o end
+    return item
+end
+
 -- Our own body: while driving, the controller holds the vehicle instead. Second result: the vehicle we drive.
 -- Global: the sync modules look our inventories up through it.
 function VMP_Body(pc)
@@ -226,13 +235,24 @@ end
 local function rotYaw(r) return r.Yaw or r.yaw or 0 end
 
 ---------------------------------------------------------------- local player
-local cachedPC
-local function localPC()
-    if valid(cachedPC) then return cachedPC end
-    cachedPC = FindFirstOf("PlayerController")
-    if valid(cachedPC) then return cachedPC end
-    return nil
+-- The one place that keeps the player controller (global: the sync modules use it too). A kept handle cannot be
+-- trusted for long: after a map load the game may put something else in that memory, and IsValid still says yes (a
+-- joining game once stayed "connected" but mute for good that way). So: check what it is, and look again every second.
+local PC_CLASS, cachedPC, cachedPCAt
+local function isPC(o)
+    if not valid(PC_CLASS) then PC_CLASS = StaticFindObject("/Script/Engine.PlayerController") end
+    local ok, yes = pcall(function() return valid(o) and o:IsA(PC_CLASS) end)
+    return ok and yes == true
 end
+function VMP_PC()
+    local now = VMP.clock or 0
+    if not (cachedPCAt and now >= cachedPCAt and now - cachedPCAt < 1.0 and isPC(cachedPC)) then
+        local o = FindFirstOf("PlayerController")
+        cachedPC, cachedPCAt = isPC(o) and o or nil, now
+    end
+    return cachedPC
+end
+local localPC = VMP_PC
 
 local function inGameWorld(pc)
     local w = pc:GetWorld()
@@ -963,6 +983,23 @@ local function perfFrame(t0)
     end
 end
 
+-- Does time pass in the world? Not in a pause menu, nor (since game update 8.0) for some seconds after a world has
+-- loaded: frames are still drawn then, but the game carries out no drops, builds or cables. Whatever creates things,
+-- or times what the game does with them, has to stand still with it.
+-- (Our own clock sync sets the world time now and then, in a pause too: only time that keeps changing counts.)
+local MISC_LIB, worldTime, worldChangedAt, worldMovedAt = nil, nil, -1e9, -1e9
+local function worldRuns()
+    local pc = VMP_PC()
+    if not pc then return false end
+    if not valid(MISC_LIB) then MISC_LIB = StaticFindObject("/Script/Voyage.Default__VoyageMiscBlueprintFunctionLibrary") end
+    local t = MISC_LIB:GetWorldTimeSeconds(pc:GetWorld())
+    if t ~= worldTime then
+        if VMP.clock - worldChangedAt < 0.25 then worldMovedAt = VMP.clock end
+        worldTime, worldChangedAt = t, VMP.clock
+    end
+    return VMP.clock - worldMovedAt < 0.25
+end
+
 LoopInGameThreadAfterFrames(1, function()
     local t0 = os.clock()
     local okDt, dt = pcall(frameDelta)
@@ -974,7 +1011,7 @@ LoopInGameThreadAfterFrames(1, function()
     if VMP.sendAcc >= SEND_INTERVAL then
         VMP.sendAcc = 0
         local ok, err = timed("net", netStep)
-        if not ok then logError("netStep", err) end
+        if not ok then cachedPCAt = nil logError("netStep", err) end
     end
     local ok, err = timed("ghost", updateGhost, dt)
     if not ok then logError("updateGhost", err) end
@@ -982,12 +1019,14 @@ LoopInGameThreadAfterFrames(1, function()
         local okW, errW = timed("worldsync", WorldSync.tick, dt)
         if not okW then logError("worldsync tick", errW) end
     end
-    if VMP.inGame and Items then
+    local okRuns, runs = pcall(worldRuns)
+    runs = not okRuns or runs        -- (if it cannot be told, carry on)
+    if VMP.inGame and Items and runs then
         Items.setHost(VMP.isHost)
         local okI, errI = timed("items", Items.tick, dt)
         if not okI then logError("items tick", errI) end
     end
-    if VMP.inGame and Builds then
+    if VMP.inGame and Builds and runs then
         local okB, errB = timed("builds", Builds.tick, dt)
         if not okB then logError("builds tick", errB) end
     end
@@ -1012,7 +1051,8 @@ LoopInGameThreadAfterFrames(1, function()
         if Cables then
             Cables.setHost(VMP.isHost)
             Cables.setLinked(VMP.link == "connected" and VMP.peer ~= nil and (VMP.clock - VMP.peerTime) < PEER_TIMEOUT)
-            local okCables, errCables = timed("cables", Cables.tick, dt)
+            local okCables, errCables = true, nil
+            if runs then okCables, errCables = timed("cables", Cables.tick, dt) end
         if not okCables then logError("cables tick", errCables) end
         end
         if Enemies then

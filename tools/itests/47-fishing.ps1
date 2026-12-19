@@ -46,7 +46,7 @@ $takeLua = @'
 local c = FindAllOf('BP_Inventory_Container_Fishing_C')[1]
 local inv = c.VoyageInventoryWeightLimited
 local best, bn
-inv.Items:ForEach(function(_, v) local s = v:get() if s.Data.ItemCount >= 2 and (not bn or s.Data.ItemCount > bn) then best, bn = s.Item:Get(), s.Data.ItemCount end end)
+inv.Items:ForEach(function(_, v) local s = v:get() if s.Data.ItemCount >= 2 and (not bn or s.Data.ItemCount > bn) then best, bn = s.Item, s.Data.ItemCount if not pcall(function() return best:GetFullName() end) then best = best:Get() end end end)
 if not best then return 'nothing to take' end
 inv:RemoveItem(best, 2, -1, true)
 return 'took'

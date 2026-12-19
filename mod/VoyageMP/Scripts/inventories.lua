@@ -138,7 +138,7 @@ local function tokenOf(slot)
     local tok = S.tokOfName[name]
     if tok == nil then
         tok = false
-        local ok, item = pcall(function() return slot.Item:Get() end)
+        local ok, item = pcall(VMP_SlotItem, slot)
         if ok and valid(item) then
             local path = item:GetFullName():match("^%S+ /Game/Data/Assets/([%w_/%-]+)%.DA_[%w_%-]+$")
             if path and path:match(TOKEN_PATTERN) and #path <= 120 then

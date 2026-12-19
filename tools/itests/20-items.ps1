@@ -7,7 +7,7 @@ local n, total, ids = 0, 0, {}
 for _, a in ipairs(FindAllOf('VoyageDynamicMeshActor') or {}) do
   if a:IsValid() then
     local l = a:K2_GetActorLocation()
-    if (l.X-c.X)^2 + (l.Y-c.Y)^2 + (l.Z-c.Z)^2 < 3000*3000 then
+    if (l.X-c.X)^2 + (l.Y-c.Y)^2 + (l.Z-c.Z)^2 < 800*800 then
       local cnt, has = 0, false
       a.InternalInventory.Items:ForEach(function(k, v) local it = v:get() if it.AssetName:ToString() == '$asset' then has = true cnt = cnt + it.Data.ItemCount end end)
       if has and cnt > 0 then n = n + 1 total = total + cnt ids[#ids+1] = string.format('%x', a.VoyagePersistentActor.PersistentUniqueId) end
@@ -26,7 +26,7 @@ local t = {}
 for _, a in ipairs(FindAllOf('VoyageDynamicMeshActor') or {}) do
   if a:IsValid() then
     local l = a:K2_GetActorLocation()
-    if (l.X-p.X)^2 + (l.Y-p.Y)^2 + (l.Z-p.Z)^2 < 3000*3000 then
+    if (l.X-p.X)^2 + (l.Y-p.Y)^2 + (l.Z-p.Z)^2 < 800*800 then
       a.InternalInventory.Items:ForEach(function(k, v) local n = v:get().AssetName:ToString() t[n] = (t[n] or 0) + v:get().Data.ItemCount end)
     end
   end

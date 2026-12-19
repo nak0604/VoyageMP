@@ -71,7 +71,7 @@ Even the person you invite is treated as untrusted input:
   the game's own enemy types, within 250 m of you, one a second, at most 24 at a time). These can attack you, but
   VoyageMP never changes your health: only what happens in your own game does.
 * Elevators: only existing elevators can be sent to one of their own floors or stopped.
-* Building: only module items (`/Game/Data/Assets/Modules/DA_Item_Module_*`, verified to be real items)
+* Building: only module items (`/Game/Data/Assets/Modules/DA_Item_Module_*` and nine named heating machines, verified to be real items)
   and the three storage-box items can be placed, only within 30 m of the other player, a limited number at a
   time. The other player can
   only move, weld or remove machines that were built during this session — machines that were already

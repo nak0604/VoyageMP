@@ -110,6 +110,9 @@ sessions), and includes them. Send them later by connecting with your friend's c
 
 ## Troubleshooting
 
+* **"Mods detected" when the game starts (game update 8.0 or later).** The game shows this whenever a mod loader is
+  installed, and waits (black window) until you answer. Select **OK** to play with VoyageMP. Both players need the same
+  VoyageMP version, one made for the current game update.
 * **The game closes about 10 seconds after starting (game update 6.0 or later), with or without mods.**
   On PCs with Windows Smart App Control turned on, Windows blocks the game's new built-in web browser helper
   (`EpicWebHelper.exe`) and the game shuts down when the helper can't start. This is not caused by

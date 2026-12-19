@@ -82,7 +82,7 @@ if box then
     local ok = pcall(function()
         box.VoyageInventoryWeightLimited.Items:ForEach(function(_, v)
             local s = v:get() local _ = s.AssetName:ToString() .. s.Data.ItemCount .. s.Data.ItemData:GetArrayNum()
-            s.Data.ItemDataMap:ForEach(function() end) local _i = s.Item:Get()
+            s.Data.ItemDataMap:ForEach(function() end) local i = s.Item if not pcall(function() return i:GetFullName() end) then i = i:Get() end local _i = i:GetFullName()
         end)
     end)
     need("box item slot layout (AssetName, Data.ItemCount/ItemData/ItemDataMap, Item)", ok)

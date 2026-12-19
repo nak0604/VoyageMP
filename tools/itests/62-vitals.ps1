@@ -40,6 +40,9 @@ $okK = WaitFor { $script:g = VtLua 'client' ($find + "`nreturn string.format('%.
 $hk = VtLua 'host' ($find + "`nreturn string.format('%.0f', gyro.DestructibleObjectComponent.Health)")
 Record "vitals-follower-knock-undone" ($okK -and [double]$hk -gt 400) "client's gyro wrecked while the host flies: client now $g, host $hk"
 VtLua 'host' "FindFirstOf('PlayerController'):Possess(_G.VTH) return 'ok'" | Out-Null
+# (a full battery does not charge, one with room does: make room first, so the charging measured before is the one after)
+VtLua 'host' ($find + "`nbat.ModuleComponent:RemoveResource(0, 2500.0, 2) return 'ok'") | Out-Null
+Start-Sleep 12
 VtTest "vitals-battery-host"   'host'   "bat.ModuleComponent:RemoveResource(0, 1500.0, 2)" 0 -1500 120
 VtTest "vitals-battery-client" 'client' "return string.format('added %.1f', bat.ModuleComponent:ForceAddResource(0, 800.0))" 0 800 120
 VtTest "vitals-tank-client-refuels" 'client' "return string.format('added %.1f', tank.ModuleComponent:ForceAddResource(16, 400.0))" 1 400 40

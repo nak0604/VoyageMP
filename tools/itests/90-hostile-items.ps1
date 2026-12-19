@@ -50,10 +50,22 @@ $evilWorld = @(
     "S zz 1 M 1"                             # bad id
 )
 Inject ($evilWorld -join "`n")
-# flood: 200 well-formed drops for the same allowed item (only 32 item lines/packet are read; queue is bounded)
-$flood = 1..200 | ForEach-Object { "N {0:x16} 1 /Game/Data/Assets/Materials/DA_Material_Iron.DA_Material_Iron $near" -f (0x7100000000000000 + $_) }
-Inject ($flood -join "`n")
-Start-Sleep 8
+# floods of well-formed drops for the same allowed item. 200 lines are over the packet size: all of it is thrown away.
+# 55 fit, of which only 32 may be read. Counted by what the mod took and made: the game keeps loading loot of its own,
+# so the number of piles in the world says nothing.
+function ItemStat([string]$key) { if ((Status 'host') -match "items [^\n]*\b$key=(\d+)") { [int]$Matches[1] } else { -1 } }
+function FloodLines([long]$base, [int]$n) { (1..$n | ForEach-Object { "N {0:x16} 1 /Game/Data/Assets/Materials/DA_Material_Iron.DA_Material_Iron $near" -f ($base + $_) }) -join "`n" }
+Start-Sleep 2
+$q0 = ItemStat 'queued'; $d0 = ItemStat 'remoteDrops'
+Inject (FloodLines 0x7100000000000000 200)
+Start-Sleep 2
+$qBig = (ItemStat 'queued') - $q0
+$fit = FloodLines 0x7200000000000000 55
+if ($fit.Length -gt 8000) { throw "flood too long to be read: $($fit.Length)" }
+Inject $fit
+Start-Sleep 12
+$qFit = (ItemStat 'queued') - $q0 - $qBig
+$made = (ItemStat 'remoteDrops') - $d0
 $alive = [bool](Get-Process VoyageSteam-Win64-Shipping -ErrorAction SilentlyContinue | Where-Object { (Get-CimInstance Win32_Process -Filter "ProcessId=$($_.Id)").CommandLine -match 'TestUser\\host\\' })
 $pilesAfter = Lua 'host' "local n = 0 for _, a in ipairs(FindAllOf('VoyageDynamicMeshActor') or {}) do n = n + 1 end return tostring(n)"
 $st = ((Status 'host') -split "`n" | Select-String '^items ' | ForEach-Object Line)
@@ -61,9 +73,9 @@ $rejAfter = 0
 if ($st -match 'rejected=(\d+)') { $rejAfter = [int]$Matches[1] }
 $spawned = [int]$pilesAfter - [int]$pilesBefore
 # Of the 13 evil lines, 11 must be rejected outright (2 X lines with valid shape but unknown ids are ignored safely).
-# The flood may spawn at most 32 piles (lines read per packet) of the ALLOWED item, at the bounded rate.
-$ok = $alive -and ($rejAfter - $rejBefore) -ge 11 -and $spawned -le 32
-Record "hostile-item-lines" $ok "host alive=$alive; rejected +$($rejAfter - $rejBefore); piles $pilesBefore -> $pilesAfter (+$spawned, flood cap 32); $st"
+# The flood that fits must reach the limit (exactly 32 taken) and may make no more than that.
+$ok = $alive -and ($rejAfter - $rejBefore) -ge 11 -and $qBig -eq 0 -and $qFit -eq 32 -and $made -ge 1 -and $made -le 32
+Record "hostile-item-lines" $ok "host alive=$alive; rejected +$($rejAfter - $rejBefore); too big a flood: $qBig taken; flood of 55: $qFit taken (32 allowed), $made made; piles in the world $pilesBefore -> $pilesAfter (+$spawned, the game's own included); $st"
 $worldRejAfter = 0
 if ((Status 'host') -match 'world [^\n]*\brejected=(\d+)') { $worldRejAfter = [int]$Matches[1] }
 Record "hostile-world-lines" ($alive -and ($worldRejAfter - $worldRejBefore) -ge 7) "world rejected +$($worldRejAfter - $worldRejBefore) of 7 forged lines"

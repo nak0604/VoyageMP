@@ -252,11 +252,7 @@ local function rideLine(body, driven)
     return string.format("R %s %.1f %.1f %.1f %.2f", wireId(id, reg), x, y, z, norm180((br.Yaw or br.yaw or 0) - vy))
 end
 
-local cachedPC
-local function controller()
-    if not valid(cachedPC) then cachedPC = FindFirstOf("PlayerController") end
-    return valid(cachedPC) and cachedPC or nil
-end
+local function controller() return VMP_PC() end
 
 -- called once per packet
 function M.encode(body, driven)

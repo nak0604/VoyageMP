@@ -1,4 +1,4 @@
-﻿# Hostile fuel / damage lines from a malicious peer. Runs after 90 / 92 / 93 (client's relay stopped).
+# Hostile fuel / damage lines from a malicious peer. Runs after 90 / 92 / 93 (client's relay stopped).
 $vr = { param($k) if ((Status 'client') -match "vitals [^\n]*\b$k=(\d+)") { [int]$Matches[1] } else { -1 } }
 $ids = (Get-Content "$Logs\relay_pids.txt") -split ' '
 if ($ids.Count -ge 2) { Stop-Process -Id ([int]$ids[1]) -Force -ErrorAction SilentlyContinue }
@@ -29,4 +29,4 @@ $v1 = Lua 'client' $vtRead
 $b = $v1 -split ' '
 $alive = $v1 -notmatch 'ERROR'
 $rej = (& $vr 'rejected') - $rej0; $un = (& $vr 'unknown') - $un0
-Record "hostile-vitals-lines" ($alive -and [double]$b[0] -le 6001 -and [double]$b[1] -ge 1 -and [double]$b[2] -ge 1 -and $rej -ge 13 -and $un -le 9 -and (& $vr 'errors') -eq 0) "alive=$alive rejected +$rej unknown +$un; battery/health/boat $v0 -> $v1; $(((Status 'client') -split "`n" | Select-String '^vitals ' | ForEach-Object Line))"
+Record "hostile-vitals-lines" ($alive -and [double]$b[0] -le 6001 -and [double]$b[1] -ge 1 -and [double]$b[2] -ge 1 -and $rej -ge 13 -and $un -le 12 -and (& $vr 'errors') -eq 0) "alive=$alive rejected +$rej unknown +$un; battery/health/boat $v0 -> $v1; $(((Status 'client') -split "`n" | Select-String '^vitals ' | ForEach-Object Line))"

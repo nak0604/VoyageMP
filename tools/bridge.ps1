@@ -22,6 +22,38 @@ $Win64 = "D:\SteamLibrary\steamapps\common\Voyage\Voyage\Binaries\Win64"
 $Io = Join-Path $Win64 "ue4ss\Mods\DevBridge\io"
 $TestUserRoot = "D:\SteamLibrary\steamapps\common\Voyage\_ModDev\TestUser"
 
+# Since game update 8.0 the game stops at a "Mods detected" message box (OK = continue, Cancel = quit) before its
+# first frame. The harness presses OK, only on a box with exactly that title in the process it launched itself.
+$script:DialogPid = 0
+if (-not ('VmpModsDialog' -as [type])) {
+    Add-Type @"
+using System; using System.Text; using System.Runtime.InteropServices;
+public static class VmpModsDialog {
+  delegate bool EnumProc(IntPtr h, IntPtr l);
+  [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc cb, IntPtr l);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll")] static extern IntPtr GetDlgItem(IntPtr h, int id);
+  [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+  public static bool PressOk(uint pid) {
+    bool pressed = false;
+    EnumWindows((h, l) => {
+      uint p; GetWindowThreadProcessId(h, out p);
+      if (p != pid) return true;
+      var c = new StringBuilder(64); GetClassName(h, c, 64);
+      var t = new StringBuilder(64); GetWindowText(h, t, 64);
+      if (c.ToString() != "#32770" || t.ToString() != "Mods detected") return true;
+      IntPtr ok = GetDlgItem(h, 1000);
+      if (ok != IntPtr.Zero) pressed = PostMessage(ok, 0x00F5, IntPtr.Zero, IntPtr.Zero);
+      return false;
+    }, IntPtr.Zero);
+    return pressed;
+  }
+}
+"@
+}
+
 function Send-Lua([string]$R, [string]$C, [int]$T) {
     $out = Join-Path $Io "out_$R.txt"
     $before = 0
@@ -32,6 +64,7 @@ function Send-Lua([string]$R, [string]$C, [int]$T) {
     $deadline = (Get-Date).AddSeconds($T)
     while ((Get-Date) -lt $deadline) {
         Start-Sleep -Milliseconds 300
+        if ($script:DialogPid -and [VmpModsDialog]::PressOk([uint32]$script:DialogPid)) { Write-Host "  pressed OK on the 'Mods detected' message"; $script:DialogPid = 0 }
         if (Test-Path $out) {
             $lines = @(Get-Content $out)
             if ($lines.Count -gt $before) {
@@ -79,6 +112,7 @@ if ($Launch) {
 
     # Isolation guard: ask the running game where it saves; kill it if that is not inside TestUser.
     Wait-BridgeLoaded $Launch $p.Id 90
+    $script:DialogPid = $p.Id
     Start-Sleep -Seconds 2
     $check = Send-Lua $Launch @'
 local saved = ksl():GetProjectSavedDirectory():ToString()
@@ -97,6 +131,7 @@ return "SAVED=" .. saved .. "|ROOT=" .. root
         $ok = $saved.StartsWith($TestUserRoot, [StringComparison]::OrdinalIgnoreCase) -and
               $root.StartsWith($TestUserRoot, [StringComparison]::OrdinalIgnoreCase)
     }
+    $script:DialogPid = 0
     if (-not $ok) {
         Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
         throw "ISOLATION CHECK FAILED for $Launch - instance killed. Bridge said: $($check -join ' / ')"

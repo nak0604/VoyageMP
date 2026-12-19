@@ -48,15 +48,14 @@ function M.setHost(h) isHost = h == true end
 function M.setLinked(l) linked = l == true end
 
 ---------------------------------------------------------------- game objects
-local LIB, worldCache
+local LIB
 local function lib()
     if not valid(LIB) then LIB = StaticFindObject("/Script/Voyage.Default__VoyageMiscBlueprintFunctionLibrary") end
     return valid(LIB) and LIB or nil
 end
 local function world()
-    if valid(worldCache) then return worldCache:GetWorld() end
-    worldCache = FindFirstOf("PlayerController")
-    return valid(worldCache) and worldCache:GetWorld() or nil
+    local pc = VMP_PC()
+    return pc and pc:GetWorld() or nil
 end
 local timeActor
 local function persistentTime()
@@ -214,6 +213,9 @@ local function spawnVolume(d)
     vol.WeatherPreset = d.preset
     vol.Radius = d.radius
     vol.Priority = d.prio
+    -- Game update 8.0: a volume created without Dynamic stops ticking, and then its weather has no strength at all
+    -- (this world fell back to its default weather: other waves, and 30 degrees whatever the host had).
+    a:SetActorTickEnabled(true)
     a:ForceUpdate()
     S.spawned = S.spawned + 1
     return a

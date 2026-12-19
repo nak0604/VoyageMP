@@ -29,8 +29,9 @@ local DROP_RADIUS = 800            -- cm: a new pile this close to the player ca
 local REMOTE_REACH = 2000          -- cm: remote drops/pickups must be this close to the remote player
 local SAME_SPOT = 500              -- cm: scope-s removal must match the pile's position this closely
 local DROP_MATCH_WINDOW = 3.0      -- s: inventory decrease and new pile must coincide
+local SCRATCH_TRIES = 6             -- a game that has just loaded can lose a drop altogether: ask again, this often
 local SCRATCH_CHECK_DELAY = 3.0    -- s: after a remote drop, verify our item left the scratch inventory
-local SCRATCH_WAIT_LIMIT = 15.0    -- s: give up on a remote drop if the scratch inventory stays in use
+local SCRATCH_WAIT_LIMIT = 30.0    -- s: give up on a remote drop if the scratch inventory stays in use
 local MAX_COUNT = 50
 local MAX_REMOTE_SPAWNS_PER_SEC = 5
 local MAX_SPAWN_QUEUE = 128
@@ -76,6 +77,7 @@ local S = {
     claims = {},         -- remote drops we created whose pile has not appeared yet
     outputs = {},        -- host: new piles thrown out by our machines, shared once they lie still
     machinesFn = nil, machines = {}, isHost = false,
+    holdUntil = 30, held = {}, heldLines = {},   -- (see hold)
     scratchCheckAt = nil,
     siteItems = {}, siteItemCount = 0,        -- actor address -> time: piles our construction sites just built
     stats = { drops = 0, pickups = 0, remoteDrops = 0, remoteRemovals = 0, rejected = 0, errors = 0,
@@ -100,6 +102,18 @@ local function nearMachine(l, list)
     return nil
 end
 
+-- Until our own machines are there and listed (the world stands still for a while after loading) we cannot tell whether
+-- something lies at one. Such lines wait, a bounded number for a bounded time, and are checked in full again each scan.
+local MAX_HELD = 64
+local function hold(line, peerPos)
+    if S.clock > S.holdUntil then return false end
+    if S.heldLines[line] then return true end
+    if #S.held >= MAX_HELD then return false end
+    S.heldLines[line] = true
+    S.held[#S.held + 1] = { line = line, peer = peerPos and { X = peerPos.X, Y = peerPos.Y, Z = peerPos.Z } or nil }
+    return true
+end
+
 local function queue(key, line) S.out[key] = { line = line, sends = 0, t = S.clock } end
 
 local function markSeen(tbl, key)
@@ -117,7 +131,7 @@ local function pileContents(a)
         local it = v:get()
         count = count + it.Data.ItemCount
         if not asset then
-            local okI, item = pcall(function() return it.Item:Get() end)
+            local okI, item = pcall(VMP_SlotItem, it)
             if okI and valid(item) then asset = (item:GetFullName():match("^%S+ (.+)$")) end
         end
     end)
@@ -332,6 +346,7 @@ local function scratchDrop(item, count, loc, assetShort, job)
     -- tick() verifies our item left the scratch inventory and removes exactly it if the drop failed.
     S.scratchCheckAt = S.clock + SCRATCH_CHECK_DELAY
     S.scratchSlot, S.scratchAsset = slot, assetShort
+    S.scratchJob = { item = item, count = count, loc = loc, asset = assetShort, tries = (job and job.scratchTries or 0) + 1 }
     return "done"
 end
 
@@ -366,16 +381,29 @@ end
 
 ---------------------------------------------------------------- shared with builds.lua
 local MODULE_PATH_PATTERN = "^/Game/Data/Assets/Modules/(DA_Item_Module_[%w_]+)%.(DA_Item_Module_[%w_]+)$"
+-- Heating machines (the cold, game update 6.0) live in their own folder. Exact names only: the other subfolders hold
+-- vehicles and quest parts, which the other player must not be able to create here.
+local HEATING_DIR = "/Game/Data/Assets/Modules/Heating/"
+local HEATING_ITEMS = {
+    DA_Item_Module_Boiler = true, DA_Item_Module_Boiler_Large = true, DA_Item_Module_Cooler = true,
+    DA_Item_Module_Heater = true, DA_Item_Module_Heater_Electric = true, DA_Item_Module_Heater_Large = true,
+    DA_Item_Module_Heater_Medium = true, DA_Item_Module_Heater_Small = true, DA_Item_Module_Steam_Turbine = true,
+}
 -- storage boxes are placed by dropping one of these items, just like machines
 local BOX_ITEM_DIR = "/Game/Data/Assets/Items/"
 local BOX_ITEMS = { DA_Item_PlayerBoxSmall = true, DA_Item_PlayerBoxMedium = true, DA_Item_PlayerBoxLarge = true }
 local function buildItemName(path)
     local a, b = path:match(MODULE_PATH_PATTERN)
-    if a and a == b then return a end
+    if a and a == b and not HEATING_ITEMS[a] then return a end
+    local h = path:match("^/Game/Data/Assets/Modules/Heating/(DA_Item_Module_[%w_]+)%.")
+    if h and HEATING_ITEMS[h] and path == HEATING_DIR .. h .. "." .. h then return h end
     local n1, n2 = path:match("^/Game/Data/Assets/Items/(DA_Item_PlayerBox[%w]*)%.(DA_Item_PlayerBox[%w]*)$")
     if n1 and n1 == n2 and BOX_ITEMS[n1] then return n1 end
     return nil
 end
+
+-- The one check of what may be built here because the other player says so (builds.lua uses it too).
+function M.isBuildPath(path) return #path <= 200 and buildItemName(path) ~= nil end
 
 -- Drop one validated module (or storage box) item at loc (spawns it). job: table kept across "busy" retries.
 function M.dropModuleItem(path, loc, job)
@@ -396,12 +424,15 @@ function M.refreshCarry()
     if pawn then pcall(updateCarry, pawn) end
 end
 
+-- Is the game still busy carrying out the drop we asked for last? (builds.lua keeps waiting for its machine then)
+function M.dropOpen() return S.dropOpenAt ~= nil and S.clock - S.dropOpenAt < 0.6 end
+
 -- The local player just dropped a module item from their own inventory? Returns its asset path (consumed).
 function M.takeModuleDrop()
     for _, d in ipairs(S.carryDrops) do
         if d.amount >= 1 and d.asset:match("^DA_Item_Module_[%w_]+$") then
             d.amount = d.amount - 1
-            return "/Game/Data/Assets/Modules/" .. d.asset .. "." .. d.asset
+            return (HEATING_ITEMS[d.asset] and HEATING_DIR or "/Game/Data/Assets/Modules/") .. d.asset .. "." .. d.asset
         elseif d.amount >= 1 and BOX_ITEMS[d.asset] then
             d.amount = d.amount - 1
             return BOX_ITEM_DIR .. d.asset .. "." .. d.asset
@@ -525,6 +556,11 @@ local function scanBegin()
     if S.machinesFn then
         local okM, list = pcall(S.machinesFn)
         if okM and type(list) == "table" then S.machines = list end
+    end
+    if #S.held > 0 then
+        local held = S.held
+        S.held, S.heldLines = {}, {}
+        for _, h in ipairs(held) do M.receive(h.line, h.peer) end
     end
     -- A machine's surroundings only count as "new output" once we have already watched them for a scan:
     -- the first time a machine shows up (world load, streaming in), every pile next to it is new to us, and
@@ -684,7 +720,8 @@ end
 function M.reset()
     S.tracked, S.known, S.out, S.carry, S.carryDrops, S.spawnQueue, S.claims = {}, {}, {}, {}, {}, {}, {}
     S.carryGains, S.pickupCandidates, S.outputs, S.machines, S.prevWatched = {}, {}, {}, {}, nil
-    S.scratchCheckAt = nil
+    S.holdUntil, S.held, S.heldLines = S.clock + 30, {}, {}
+    S.scratchCheckAt, S.scratchPoll, S.dropOpenAt = nil, nil, nil
     S.siteItems, S.siteItemCount = {}, 0
     S.fresh, S.freshUntil, S.sc = {}, nil, nil
 end
@@ -701,10 +738,31 @@ function M.tick(dt)
         S.scratchCheckAt = nil
         local pawn = playerPawn()
         local inv = pawn and inventoryNamed(pawn, { [SCRATCH] = true })[1]
-        if valid(inv) and S.scratchSlot and removeOurScratchItem(inv, S.scratchSlot, S.scratchAsset) then
-            skip("drop failed; our scratch item removed")
+        local again, left = S.scratchJob, valid(inv) and S.scratchSlot and removeOurScratchItem(inv, S.scratchSlot, S.scratchAsset)
+        S.scratchSlot, S.scratchAsset, S.scratchJob = nil, nil, nil
+        if left then
+            -- the item is gone from our hands again, so asking once more cannot make two of it
+            local okR, res = false, nil
+            if again and again.tries < SCRATCH_TRIES and valid(again.item) then
+                S.stats.dropRetries = (S.stats.dropRetries or 0) + 1
+                okR, res = pcall(scratchDrop, again.item, again.count, again.loc, again.asset, { scratchTries = again.tries })
+            end
+            if not okR or res ~= "done" then skip("drop failed; our scratch item removed") end
         end
-        S.scratchSlot, S.scratchAsset = nil, nil
+    end
+    -- A busy game (just loaded, streaming) can take seconds to carry out a drop: what we expect from it must not
+    -- expire meanwhile. Checked four times a second, and only while a drop is open.
+    if S.scratchCheckAt and S.scratchSlot and S.clock >= (S.scratchPoll or 0) then
+        S.scratchPoll = S.clock + 0.25
+        local pawn = playerPawn()
+        local inv = pawn and inventoryNamed(pawn, { [SCRATCH] = true })[1]
+        if valid(inv) and hasOurScratchItem(inv, S.scratchSlot, S.scratchAsset) then
+            S.dropOpenAt = S.clock
+            for _, c in ipairs(S.claims) do c.t = S.clock end
+            if #S.claims > 0 then S.freshUntil = S.clock + FRESH_WATCH end
+        else
+            S.scratchCheckAt, S.scratchSlot, S.scratchAsset = nil, nil, nil
+        end
     end
     -- remote drops: at most MAX_REMOTE_SPAWNS_PER_SEC
     if #S.spawnQueue > 0 and S.spawnAcc >= 1.0 / MAX_REMOTE_SPAWNS_PER_SEC then
@@ -785,7 +843,10 @@ function M.receive(line, peerPos)
         local loc = { X = x, Y = y, Z = z }
         -- near the other player, or (went into a machine) next to one of our recyclers/composters
         local reach = peerPos and dist2(loc, peerPos) <= remoteReach() ^ 2
-        if not reach and not (flag == " c" and nearMachine(loc)) then reject("pickup out of reach") return end
+        if not reach and not (flag == " c" and nearMachine(loc)) then
+            if not (flag == " c" and hold(line, peerPos)) then reject("pickup out of reach") end
+            return
+        end
         local key = scope .. id
         if S.seenX[key] then return end
         markSeen(S.seenX, key)
@@ -802,7 +863,10 @@ function M.receive(line, peerPos)
         local loc = { X = x, Y = y, Z = z }
         if tag == "O" then
             -- machine output: it must lie next to our copy of a recycler, composter or crafting machine
-            if not nearMachine(loc) then reject("machine output not at a machine") return end
+            if not nearMachine(loc) then
+                if not hold(line, peerPos) then reject("machine output not at a machine") end
+                return
+            end
             S.stats.recvO = (S.stats.recvO or 0) + 1
         elseif not peerPos or dist2(loc, peerPos) > remoteReach() ^ 2 then
             reject("drop out of reach") return
@@ -825,7 +889,7 @@ function M.statusLine()
     return string.format("items tracked=%d drops=%d pickups=%d ignoredVanish=" .. tostring(st.ignoredVanish or 0)
         .. " outputs=" .. tostring(st.outputs or 0) .. " siteItems=" .. tostring(st.siteItems or 0) .. " recvO=" .. tostring(st.recvO or 0) .. " consumed=" .. tostring(st.consumed or 0)
         .. " lastNotOutput=" .. tostring(st.lastNotOutput or ""):gsub("%%", "")
-        .. " machines=" .. tostring(#S.machines) .. " freshClaims=" .. tostring(st.freshClaims or 0) .. " recvN=%d recvX=%d queued=%d remoteDrops=%d spawnNone=%d(%s) remoteRemovals=%d ignoredX=%d pendingRemovals=%d rejected=%d(%s) errors=%d lastErr=%s",
+        .. " machines=" .. tostring(#S.machines) .. " freshClaims=" .. tostring(st.freshClaims or 0) .. " dropRetries=" .. tostring(st.dropRetries or 0) .. " recvN=%d recvX=%d queued=%d remoteDrops=%d spawnNone=%d(%s) remoteRemovals=%d ignoredX=%d pendingRemovals=%d rejected=%d(%s) errors=%d lastErr=%s",
         tracked, st.drops, st.pickups, st.recvN, st.recvX, st.queued, st.remoteDrops, st.spawnNone, st.lastSkip,
         st.remoteRemovals, st.ignoredX, S.pendingCount, st.rejected, st.lastReject, st.errors, S.lastErr)
 end

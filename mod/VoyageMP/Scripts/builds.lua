@@ -43,18 +43,8 @@ local DEDUPE_RADIUS = 60           -- cm: an untracked machine already at the sp
 local PARENT_RETRY = 30            -- s: retry a weld whose parent machine is still being created
 local MAX_REMOVED_LOG = 256
 local MAX_REMOTE_SPAWNS = 1024     -- per game run: hard cap on machines the other player can make us create
-local MODULE_PATH_PATTERN = "^/Game/Data/Assets/Modules/(DA_Item_Module_[%w_]+)%.(DA_Item_Module_[%w_]+)$"
--- storage boxes are placed the same way, from these items only
-local BOX_ITEMS = {
-    ["/Game/Data/Assets/Items/DA_Item_PlayerBoxSmall.DA_Item_PlayerBoxSmall"] = true,
-    ["/Game/Data/Assets/Items/DA_Item_PlayerBoxMedium.DA_Item_PlayerBoxMedium"] = true,
-    ["/Game/Data/Assets/Items/DA_Item_PlayerBoxLarge.DA_Item_PlayerBoxLarge"] = true,
-}
-local function buildable(path)
-    if BOX_ITEMS[path] then return true end
-    local a1, a2 = path:match(MODULE_PATH_PATTERN)
-    return a1 ~= nil and a1 == a2
-end
+-- what the other player may have built here: the one list is in items.lua (nothing, until that is loaded)
+local function buildable(path) return Items ~= nil and Items.isBuildPath(path) end
 local WSA_PATH = "/Game/Maps/VoyageWorld2.VoyageWorld2:PersistentLevel.WorldStaticActor"
 
 local function valid(o) return o ~= nil and o:IsValid() end
@@ -336,6 +326,7 @@ local function discover()
     S.initialized = true
     -- expire claims
     local keep = {}
+    if Items and Items.dropOpen() then for _, c in ipairs(S.claims) do c.t = S.clock end end
     for _, c in ipairs(S.claims) do if S.clock - c.t < CLAIM_TIMEOUT then keep[#keep + 1] = c end end
     S.claims = keep
 end
