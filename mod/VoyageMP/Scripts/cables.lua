@@ -7,11 +7,19 @@ local VMP_Timed = function(name, fn, ...) return (_G.VMP_Timed or function(_, f,
 --   K <number> + <type> <end> <end> <items>      plugged in (items = how many cable items it took)
 --   K <number> - <type> <end> <end>              unplugged
 --   <number> goes up, so repeats count once. <end> = <machine>/<socket name>; <machine> = s/m/y + hex id as in
---   builds.lua, or n + actor name for parts of the map that have no id.
+--   builds.lua (s: with a tag saying what and where it is, see ident.lua), or n + actor name for parts of the map
+--   that have no id.
 local M = {}
+local Ident
+do
+    local ok, mod = pcall(require, "ident")
+    if not ok then mod = dofile("ue4ss/Mods/VoyageMP/Scripts/ident.lua") end
+    Ident = mod
+end
 
 local SCAN_EVERY = 1.0
 local SETTLE = 8.0                 -- s after the world loads: what is there by then is from the save
+local JUMP, JUMP_SETTLE = 10000, 20.0   -- cm between two scans: went through a gate; s until the cables there have loaded
 local NEAR = 3000                  -- cm: a player plugging in or unplugging is this close to an end
 local REACH = 15000                -- cm: ends of a remote change are this close to the other player, and each other
 local CATCHUP = 60                 -- s after connecting: changes from before may be anywhere
@@ -29,13 +37,15 @@ local function logf(m) if S.log then S.log(m) end end
 function M.setLinked(l) linked = l == true end
 function M.setHost(h) isHost = h == true end
 function M.setBuilds(b) Builds = b end
+local AgeOf
+function M.setAgeOf(f) AgeOf = f end
 
 function M.reset()
     S.clock, S.scanAcc, S.retryAcc = 0, 0.5, 0.2     -- (not in the same frame as the other modules' scans)
     S.known = nil                  -- pair -> { cable, addr, a, b, type }; nil until the world has settled
     S.ours = {}                    -- pair -> clock: we are creating / removing it for the other player
     S.out, S.seq, S.seen, S.pending, S.history, S.historyN = {}, S.seq or 0, 0, {}, {}, 0
-    S.peer, S.streamAt = nil, -1e9
+    S.peer, S.streamAt, S.here, S.jumpAt = nil, -1e9, nil, -1e9
     S.made, S.fresh = S.made or 0, {}
     S.sent, S.added, S.removed, S.skipped, S.rejected, S.errors, S.lastErr, S.lastSkip = 0, 0, 0, 0, 0, 0, "", ""
 end
@@ -59,6 +69,18 @@ local function persistentId(a)
     end
     return nil
 end
+local VEHICLE_CLASS
+local function onVehicle(a)
+    if not valid(VEHICLE_CLASS) then VEHICLE_CLASS = StaticFindObject("/Script/Voyage.VoyageVehiclePawn") end
+    for _ = 1, 8 do
+        if not valid(a) then return false end
+        if a:IsA(VEHICLE_CLASS) then return true end
+        a = a:GetAttachParentActor()
+    end
+    return false
+end
+-- without the tag: what stays the same when the machine is pushed around
+local function bare(s) return (s:gsub("@[^/]*", "")) end
 local function endName(socket)
     local a = socket:GetOwner()
     if not valid(a) then return nil end
@@ -68,7 +90,7 @@ local function endName(socket)
     if Builds then scope, wid = Builds.wireOf(a:GetAddress()) end
     if scope then return string.format("%s%x/%s", scope, wid, comp) end
     local id = persistentId(a)
-    if id then return string.format("s%x/%s", id, comp) end
+    if id then return string.format("s%x%s/%s", id, Ident.tag(Ident.hashOf(a), a, onVehicle(a)), comp) end
     local n = a:GetFName():ToString()
     if #n > 200 or not n:match("^[%w_%-]+$") then return nil end
     return "n" .. n .. "/" .. comp
@@ -100,7 +122,7 @@ local function findSockets(ends)
         end
     end
     if next(byComp) == nil then return out end
-    local twice = {}
+    local twice, tagged = {}, {}
     for _, c in ipairs(FindAllOf("ModuleSocketComponent") or {}) do
         -- only sockets that are in the world: class templates are in this list too, and asking them things crashes
         if valid(c) then
@@ -112,7 +134,14 @@ local function findSockets(ends)
                     for _, i in ipairs(want) do
                         local e = ends[i]
                         local hit
-                        if e.scope == "s" then
+                        if e.scope == "s" and e.tag then
+                            -- decided below, once all candidates are known
+                            if Ident.hashOf(a) == e.tag.h and not (Builds and Builds.wireOf(a:GetAddress())) then
+                                id = id or persistentId(a) or 0
+                                tagged[i] = tagged[i] or {}
+                                table.insert(tagged[i], { actor = a, cls = e.tag.h, id = id, socket = c })
+                            end
+                        elseif e.scope == "s" then
                             id = id or persistentId(a) or 0
                             hit = id == e.id and not (Builds and Builds.wireOf(a:GetAddress()))
                         else
@@ -129,6 +158,14 @@ local function findSockets(ends)
         end
     end
     for i in pairs(twice) do out[i] = nil end     -- ambiguous: better not
+    for i, list in pairs(tagged) do
+        local byId, same
+        for _, x in ipairs(list) do
+            if x.id == ends[i].id then same = byId ~= nil byId = x end
+        end
+        local hit = Ident.find(ends[i].tag, not same and byId or nil, not same, function() return pairs(list) end, function(x) return onVehicle(x.actor) end)
+        out[i] = hit and hit.socket or nil
+    end
     return out
 end
 
@@ -173,7 +210,8 @@ end
 local function dist2(p, q) return (p.X - q.X) ^ 2 + (p.Y - q.Y) ^ 2 + (p.Z - q.Z) ^ 2 end
 
 local function remember(op, t, ea, eb, items, mine)
-    local key = ea < eb and ea .. " " .. eb or eb .. " " .. ea
+    local na, nb = bare(ea), bare(eb)
+    local key = na < nb and na .. " " .. nb or nb .. " " .. na
     if not S.history[key] then
         if S.historyN >= MAX_LOG then return end
         S.historyN = S.historyN + 1
@@ -203,9 +241,23 @@ local function scan()
     local me = body()
     local here = me and me:K2_GetActorLocation()
     if not here then return end
+    if S.here and dist2(here, S.here) > JUMP * JUMP then S.jumpAt = S.clock end
+    S.here = { X = here.X, Y = here.Y, Z = here.Z }
+    -- just arrived somewhere: cables of machines that were not here before the jump are only being loaded
+    local arrived = S.clock - S.jumpAt
+    local function loading(k)
+        if arrived >= JUMP_SETTLE then return false end
+        for _, s in ipairs({ k.a, k.b }) do
+            local o = s:GetOwner()
+            local age = AgeOf and valid(o) and AgeOf(o:GetAddress())
+            if not age or age < arrived + 1.5 then return true end
+        end
+        return false
+    end
     for key, k in pairs(now) do
         if not before[key] then
             if S.ours[key] then S.ours[key] = nil
+            elseif loading(k) then
             elseif dist2(k.a:K2_GetComponentLocation(), here) < NEAR * NEAR or dist2(k.b:K2_GetComponentLocation(), here) < NEAR * NEAR then
                 -- (further away: not plugged in, just loaded)
                 local ea, eb = endName(k.a), endName(k.b)
@@ -335,7 +387,10 @@ local function attempt(job)
     return doRemove(job, found[1], found[2])
 end
 
-local function samePair(x, y) return (x.a == y.a and x.b == y.b) or (x.a == y.b and x.b == y.a) end
+local function samePair(x, y)
+    local xa, xb, ya, yb = bare(x.a), bare(x.b), bare(y.a), bare(y.b)
+    return (xa == ya and xb == yb) or (xa == yb and xb == ya)
+end
 
 local function take(job)
     -- a newer word on the same cable replaces one still waiting
@@ -353,8 +408,12 @@ end
 
 local function reject() S.rejected = S.rejected + 1 end
 local function parseEnd(s)
-    local who, comp = s:match("^([%w_%-]+)/([%w_]+)$")
+    local who, tag, comp = s:match("^([%w_%-]+)(@?[%x:v%-]*)/([%w_]+)$")
     if not who or #comp > 64 then return nil end
+    if tag ~= "" then
+        tag = who:sub(1, 1) == "s" and Ident.parse(tag)
+        if not tag then return nil end
+    else tag = nil end
     local scope, rest = who:sub(1, 1), who:sub(2)
     if scope == "n" then
         if rest == "" or #rest > 200 then return nil end
@@ -364,7 +423,7 @@ local function parseEnd(s)
     if not rest:match("^%x+$") or #rest > 16 then return nil end
     local id = math.tointeger(tonumber(rest, 16))
     if not id or id == 0 then return nil end
-    return { scope = scope, id = id, comp = comp }
+    return { scope = scope, id = id, comp = comp, tag = tag }
 end
 
 -- text: untrusted. peerPos: the other player's validated position.

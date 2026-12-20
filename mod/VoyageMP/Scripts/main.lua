@@ -159,6 +159,7 @@ do
         Vehicles.state.log = log
         Vehicles.setBuilds(Builds)
         Vehicles.reset()
+        if WorldSync then WorldSync.setVehicles(Vehicles) end
     else
         log("ERROR loading vehicles: " .. tostring(mod))
     end
@@ -185,6 +186,7 @@ do
         Cables = mod
         Cables.state.log = log
         Cables.setBuilds(Builds)
+        if WorldSync then Cables.setAgeOf(WorldSync.ageOf) end
         Cables.reset()
     else
         log("ERROR loading cables: " .. tostring(mod))
@@ -805,6 +807,9 @@ local function netStep()
             if VMP.isHost and WorldSync then
                 local okS, n = pcall(WorldSync.snapshotAll)
                 if okS then log("sent world snapshot (" .. tostring(n) .. " objects)") else logError("snapshot", n) end
+            elseif WorldSync then
+                local okS, n = pcall(WorldSync.snapshotAll, true)
+                if not okS then logError("snapshot", n) end
             end
             -- builds: each player re-sends the machines they built this session (both directions)
             if Builds then
@@ -1062,6 +1067,7 @@ LoopInGameThreadAfterFrames(1, function()
         if not okEnemies then logError("enemies tick", errEnemies) end
         end
         if Vitals then
+            Vitals.setHost(VMP.isHost)
             Vitals.setLinked(VMP.link == "connected" and VMP.peer ~= nil and (VMP.clock - VMP.peerTime) < PEER_TIMEOUT)
             local okVitals, errVitals = timed("vitals", Vitals.tick, dt)
         if not okVitals then logError("vitals tick", errVitals) end

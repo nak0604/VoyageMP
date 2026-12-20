@@ -18,7 +18,7 @@ function Inject([string]$lines) {
     $script:seq++
     $body = "P $script:seq $x $y $z 0.00`n$lines`nEND`n"
     [IO.File]::WriteAllText("$Io\host_in.txt.tmp", $body)
-    Move-Item "$Io\host_in.txt.tmp" "$Io\host_in.txt" -Force
+    foreach ($try in 1..10) { try { Move-Item "$Io\host_in.txt.tmp" "$Io\host_in.txt" -Force -ErrorAction Stop; break } catch { Start-Sleep -Milliseconds 100 } }   # (the game may be reading the old one)
     Start-Sleep -Milliseconds 400
 }
 $evil = @(
@@ -47,9 +47,25 @@ $evilWorld = @(
     "S 1e8b2c3d 9999999999999 Q 1",          # unknown kind
     "S 1e8b2c3d 9999999999999 D 7 0 -",      # door state out of range
     "S 1e8b2c3d 9999999999999 W nan 0",      # NaN switch
-    "S zz 1 M 1"                             # bad id
+    "S zz 1 M 1",                            # bad id
+    "S 1e8b2c3d 9999999999999 I nan 1",      # ice: NaN
+    "S 1e8b2c3d 9999999999999 I 1.5 0.5",    # ice: more than melted
+    "S 1e8b2c3d 9999999999999 I 0.5 0",      # ice: broken but still there
+    "S 1e8b2c3d 9999999999999 I 0.5",        # ice: half a state
+    "S 1e8b2c3d@12:v 9999999999999 I 0.5 1", # ice has no tag
+    "S 1e8b2c3d@zz:1:2:3 9999999999999 M 1", # tags: bad class, missing number, too big, too long, on a session build
+    "S 1e8b2c3d@12:1:2 9999999999999 M 1",
+    "S 1e8b2c3d@12:99999999999:2:3 9999999999999 M 1",
+    "S 1e8b2c3d@123456789:1:2:3 9999999999999 M 1",
+    "S m12@12:1:2:3 9999999999999 M 1"
 )
 Inject ($evilWorld -join "`n")
+# fuel of tanks that don't exist here: only so many are remembered, and none is made
+$heard = { if ((Status 'host') -match 'vitals [^\n]*heard=(\d+)') { [int]$Matches[1] } else { -1 } }
+foreach ($i in 0..19) { Inject ((1..6 | ForEach-Object { "F s{0:x}@12:{1}:0:900000 10:500" -f (0x7400000000000000 + $i * 6 + $_), ($i * 1000 + $_) }) -join "`n") }
+Start-Sleep 2
+$nHeard = & $heard
+Record "hostile-fuel-elsewhere" ($nHeard -ge 60 -and $nHeard -le 96) "120 unknown tanks named, $nHeard remembered (96 at most)"
 # floods of well-formed drops for the same allowed item. 200 lines are over the packet size: all of it is thrown away.
 # 55 fit, of which only 32 may be read. Counted by what the mod took and made: the game keeps loading loot of its own,
 # so the number of piles in the world says nothing.
@@ -78,7 +94,7 @@ $ok = $alive -and ($rejAfter - $rejBefore) -ge 11 -and $qBig -eq 0 -and $qFit -e
 Record "hostile-item-lines" $ok "host alive=$alive; rejected +$($rejAfter - $rejBefore); too big a flood: $qBig taken; flood of 55: $qFit taken (32 allowed), $made made; piles in the world $pilesBefore -> $pilesAfter (+$spawned, the game's own included); $st"
 $worldRejAfter = 0
 if ((Status 'host') -match 'world [^\n]*\brejected=(\d+)') { $worldRejAfter = [int]$Matches[1] }
-Record "hostile-world-lines" ($alive -and ($worldRejAfter - $worldRejBefore) -ge 7) "world rejected +$($worldRejAfter - $worldRejBefore) of 7 forged lines"
+Record "hostile-world-lines" ($alive -and ($worldRejAfter - $worldRejBefore) -ge 17) "world rejected +$($worldRejAfter - $worldRejBefore) of 17 forged lines"
 
 # forged build lines. Most important: a machine that was already in the save must never be moved or removed.
 $saveMod = Lua 'host' @"
@@ -90,7 +106,8 @@ for _, a in ipairs(FindAllOf('VoyageModuleActor') or {}) do
     local id = a.PersistentComponent.PersistentUniqueId
     local l = a:K2_GetActorLocation()
     local d = (l.X-p.X)^2 + (l.Y-p.Y)^2 + (l.Z-p.Z)^2
-    if not rt and math.type(id) == 'integer' and id ~= 0 and (not bd or d < bd) then best, bd = a, d end
+    local onV = false local p = a for _ = 1, 8 do if not p or not p:IsValid() then break end if p:IsA(StaticFindObject('/Script/Voyage.VoyageVehiclePawn')) then onV = true break end p = p:GetAttachParentActor() end
+    if not rt and not onV and math.type(id) == 'integer' and id ~= 0 and (not bd or d < bd) then best, bd = a, d end
   end
 end
 local l = best:K2_GetActorLocation()

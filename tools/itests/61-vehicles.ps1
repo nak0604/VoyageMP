@@ -28,6 +28,7 @@ end)
 return 'ok'
 "@ }
 Start-Sleep 4
+WaitFor { (VhStatus 'client') -match 'applied=(\d+)' -and [int]$Matches[1] -ge 150 } 40 1000 | Out-Null     # the client has seen which lines the host has
 # ---- A: the host casts off (takes the mooring lines) -> the client's boat is free too
 $cab = "local n = 0 for _, c in ipairs(FindAllOf('BP_ModuleCable_Mooring_C') or {}) do if c:IsValid() and not c:IsActorBeingDestroyed() and math.abs(c:K2_GetActorLocation().X) > 1 then n = n + 1 end end return tostring(n)"
 $c0 = VhLua 'client' $cab

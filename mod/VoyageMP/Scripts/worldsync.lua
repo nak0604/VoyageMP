@@ -12,6 +12,8 @@ local VMP_Timed = function(name, fn, ...) return (_G.VMP_Timed or function(_, f,
 --   kind W (switch): <value> <locked 0/1>
 --   kind E (elevator): <module state> <motion 0-3> <target floor> <rest distance or -> (see the adapter)
 --   kind M (machine): <module state 0-2>
+--   kind I (ice): <melted 0-1> <health 0-1>   only ever goes forward: both worlds keep whichever is further
+-- Ids of machines and switches carry a tag saying what and where it is (see ident.lua): S <id>@<tag> ...
 
 local M = {}
 
@@ -21,6 +23,7 @@ local MAX_OUT_LINES = 40      -- world lines per outgoing packet (receiver accep
 local MIN_SENDS = 4           -- every change goes out at least this many times ...
 local MIN_RESEND_TIME = 1.0   -- ... and for at least this long (loss / newest-packet-wins relay)
 
+local SETTLE_NEW = 5.0        -- s: what just loaded is still being set up by the game: that is nobody's doing
 local MAX_PENDING = 1024      -- peer states waiting for objects that are not loaded here
 local MAX_REMOTE_IDS = 8192   -- version bookkeeping for peer objects
 local SWITCH_VALUE_LIMIT = 100.0
@@ -34,6 +37,13 @@ local ELEVATOR_BRAKE_QUIET = 15.0   -- s: after following an emergency stop, the
 local ELEVATOR_RIDE_QUIET = 90.0    -- s: ... and after following a ride (ended early by their rest state)
 
 local function valid(o) return o ~= nil and o:IsValid() end
+
+local Ident
+do
+    local ok, mod = pcall(require, "ident")
+    if not ok then mod = dofile("ue4ss/Mods/VoyageMP/Scripts/ident.lua") end
+    Ident = mod
+end
 
 -- Untrusted-number helper: finite and within [lo, hi], else nil.
 local function finite(s, lo, hi)
@@ -78,9 +88,12 @@ ADAPTERS = {
         end,
     },
     W = {
+        tagged = true,
         class = "VoyageModuleGenericSwitchActor",
         read = function(a)
-            return string.format("%.2f %d", a.Value, a.IsLocked and 1 or 0)
+            local v = a.Value
+            if type(v) ~= "number" then return nil end      -- being unloaded
+            return string.format("%.2f %d", v, a.IsLocked and 1 or 0)
         end,
         validate = function(state)
             local v, locked = state:match("^(%S+) ([01])$")
@@ -111,6 +124,7 @@ ADAPTERS = {
         class = "MovingPlatform_C",
         read = function(a)
             local m = a.MovingPlatformComponent
+            if not valid(m) then return nil end
             local st = m.State
             local tgt = m.TargetSplinePoint
             if tgt < -1 or tgt > ELEVATOR_MAX_FLOOR then tgt = -1 end
@@ -190,8 +204,49 @@ ADAPTERS = {
         end,
         quietOnly = function(state) return state:match("^0 ") ~= nil end,
     },
+    -- Ice in the frozen area: melts near heaters, breaks when hit, never grows back. Melted or broken away, it also
+    -- releases the door or machine it was blocking (the game does that when its melt reaches 1).
+    I = {
+        class = "BP_IceChunk_C",
+        comp = "VoyagePersistentActor",
+        read = function(a)
+            local m = a.VoyageMelt.Melt
+            if a.IsDestroyed or m >= 1 then return "1.00 0.00" end
+            local hp, full = a.VoyageDestructibleObject.Health, a.InitialHealth
+            if hp <= 0 then return nil end      -- not set up yet, or just breaking: the next look tells
+            local h = full > 0 and math.min(1, math.ceil(hp / full * 20 - 1e-4) / 20) or 1
+            return string.format("%.2f %.2f", math.floor(math.max(m, 0) * 20 + 1e-4) / 20, h)
+        end,
+        validate = function(state)
+            local m, h = state:match("^(%S+) (%S+)$")
+            m, h = m and finite(m, 0.0, 1.0), h and finite(h, 0.0, 1.0)
+            if not m or not h then return nil end
+            if m >= 1 then return "1.00 0.00" end
+            if h <= 0 then return nil end
+            return string.format("%.2f %.2f", m, h)
+        end,
+        apply = function(a, state)
+            local m, h = state:match("^(%S+) (%S+)$")
+            m, h = tonumber(m), tonumber(h)
+            if a.IsDestroyed then return true end
+            if m >= 1 then a.VoyageMelt:SetMelt(1.0) return true end
+            if m > a.VoyageMelt.Melt + 0.001 then a.VoyageMelt:SetMelt(m) end
+            local hp = a.VoyageDestructibleObject.Health
+            local want = math.max(1, h * a.InitialHealth)
+            if a.InitialHealth > 0 and hp - want > 0.5 then a.VoyageDestructibleObject:TakeDamage(hp - want, true) end
+            return true
+        end,
+        pristine = "0.00 1.00",      -- nothing worth telling a new player
+        -- is ours (a) further than theirs (b)? Then they are told
+        ahead = function(a, b)
+            local am, ah = a:match("^(%S+) (%S+)$")
+            local bm, bh = b:match("^(%S+) (%S+)$")
+            return tonumber(am) > tonumber(bm) or tonumber(ah) < tonumber(bh)
+        end,
+    },
     -- Machines/modules: the player-chosen on/standby/off (derived power state is left to the game).
     M = {
+        tagged = true,
         class = "VoyageModuleActor",
         accept = function(a)
             local ok, mc = pcall(function() return a.ModuleComponent end)
@@ -213,7 +268,7 @@ ADAPTERS = {
     },
 }
 -- Order matters: doors, switches and elevators are module actors too; the specific adapter claims them first.
-local ADAPTER_ORDER = { "D", "W", "E", "M" }
+local ADAPTER_ORDER = { "D", "W", "E", "I", "M" }
 
 ---------------------------------------------------------------- state
 local S = {
@@ -222,7 +277,7 @@ local S = {
     changes = {},      -- id -> { ver, kind, state, t }   local changes to (re)send
     remoteVer = {},    -- id -> highest version applied/seen from peer
     remoteCount = 0,
-    pending = {},      -- id -> { kind, state }          peer state for objects not loaded here
+    pending = {},      -- key -> { kind, state, id, tag }  peer state for objects not loaded here
     quiet = {},        -- id -> clock until which our own changes are not reported (see quietAfter)
     pendingCount = 0,
     -- Versions start from wall-clock milliseconds so they keep increasing across game restarts;
@@ -242,43 +297,82 @@ end
 local function safeRead(kind, a)
     local ok, st = pcall(ADAPTERS[kind].read, a)
     if ok then return st end
+    -- an object that is being unloaded loses its parts one by one: not an error
+    local okU, going = pcall(function() return not valid(a) or a:IsActorBeingDestroyed() or not valid(a:K2_GetRootComponent()) end)
+    if not okU or going then return nil end
     err("read " .. kind, st)
     return nil
 end
 
+local function queueChange(id, kind, state, wire)
+    S.ver = S.ver + 1
+    S.changes[id] = { ver = S.ver, kind = kind, state = state, t = S.clock, sends = 0, wire = wire }
+end
+
+local function onVehicle(r) return S.vehicles ~= nil and valid(S.vehicles.vehicleOf(r.actor)) end
+
+-- which of our objects (its id here) does the other player mean? nil = not here (yet)
+local function locate(e)
+    local r = S.reg[e.id]
+    if r and not valid(r.actor) then r = nil end
+    if not e.tag then return r and e.id or nil end
+    if r and r.wire then r = nil end      -- our own session build: only its id looks the same
+    local function all()
+        local k, v
+        return function()
+            repeat k, v = next(S.byCls[e.tag.h] or {}, k) until k == nil or (v.kind == e.kind and not v.wire)
+            return k, v
+        end
+    end
+    local hit = Ident.find(e.tag, r, S.first ~= nil and S.first[e.id] == true, all, onVehicle)
+    return hit and hit.id or nil
+end
+
+-- put a state on our object <id> (it is in the registry)
 local function applyTo(id, entry)
     local kind, state = entry.kind, entry.state
     local r = S.reg[id]
-    if not r or not valid(r.actor) then
-        if S.pending[id] == nil then
-            if S.pendingCount >= MAX_PENDING then S.stats.rejected = S.stats.rejected + 1 return false end
-            S.pendingCount = S.pendingCount + 1
-        end
-        S.pending[id] = { kind = kind, state = state }
-        return false
-    end
-    if r.kind ~= kind then S.stats.rejected = S.stats.rejected + 1 return false end
+    if r.kind ~= kind then S.stats.rejected = S.stats.rejected + 1 return end
+    local ad = ADAPTERS[kind]
     local cur = safeRead(kind, r.actor)
     if cur == state then
         S.stats.ignoredSame = S.stats.ignoredSame + 1
     else
-        local ok, e = pcall(ADAPTERS[kind].apply, r.actor, state)
-        if not ok then err("apply " .. kind .. " " .. tostring(id), e) return false end
+        local ok, e = pcall(ad.apply, r.actor, state)
+        if not ok then err("apply " .. kind .. " " .. tostring(id), e) return end
         S.stats.applied = S.stats.applied + 1
         if S.log then S.log(string.format("applied %s %s: %s -> %s", kind, tostring(id), tostring(cur), state)) end
     end
     -- Record what the object looks like now so our own poller does not echo it back.
     S.last[id] = safeRead(kind, r.actor)
-    local q = ADAPTERS[kind].quietAfter and ADAPTERS[kind].quietAfter(state) or 0
+    if ad.ahead and cur and ad.ahead(cur, state) then queueChange(id, kind, S.last[id] or cur, r.wire) end
+    local q = ad.quietAfter and ad.quietAfter(state) or 0
     S.quiet[id] = (q > 0) and (S.clock + q) or nil
-    if S.pending[id] ~= nil then S.pending[id] = nil S.pendingCount = S.pendingCount - 1 end
-    return true
 end
 
+-- just loaded, the game is still putting it into its saved state (not for machines built this session)
+local function settling(r) return not r.wire and S.clock - r.since < SETTLE_NEW end
+
+-- apply it now, or keep it until the object is loaded (and set up) here. key: how the other player names it
+local function deliver(key, entry)
+    local id = locate(entry)
+    if id and not settling(S.reg[id]) then
+        if S.pending[key] ~= nil then S.pending[key] = nil S.pendingCount = S.pendingCount - 1 end
+        applyTo(id, entry)
+        return true
+    end
+    if S.pending[key] == nil then
+        if S.pendingCount >= MAX_PENDING then S.stats.rejected = S.stats.rejected + 1 return false end
+        S.pendingCount = S.pendingCount + 1
+    end
+    S.pending[key] = entry
+    return false
+end
 -- Hundreds of objects: a rescan looks at RESCAN_CHUNK of them per frame, and polling goes round all of them once per
 -- POLL_INTERVAL, a few per frame (all at once was a visible hitch).
 local RESCAN_CHUNK = 40
 local MAX_ANNOUNCED, MAX_WAIT_BUILD, WAIT_BUILD_FOR = 512, 64, 30
+local PENDING_PER_RESCAN = 100        -- waiting states looked at after each rescan, in turn
 local function rescanBegin()
     local wmap = {}
     if S.builds and S.builds.wireMap then
@@ -289,7 +383,7 @@ local function rescanBegin()
     for _, kind in ipairs(ADAPTER_ORDER) do
         for _, a in ipairs(FindAllOf(ADAPTERS[kind].class) or {}) do list[#list + 1] = { kind, a } end
     end
-    S.rs = { list = list, i = 1, reg = {}, ids = {}, wmap = wmap }
+    S.rs = { list = list, i = 1, reg = {}, ids = {}, wmap = wmap, byCls = {}, since = {} }
 end
 
 -- the next few objects of the running rescan; true when done
@@ -301,11 +395,22 @@ local function rescanSome(rs)
             local kind, a = rs.list[k][1], rs.list[k][2]
             local ad = ADAPTERS[kind]
             if valid(a) then
-                local okId, id = pcall(function() return a.PersistentComponent.PersistentUniqueId end)
+                local okId, id = pcall(function() return a[ad.comp or "PersistentComponent"].PersistentUniqueId end)
                 if okId and math.type(id) == "integer" and id ~= 0 and not reg[id] and (not ad.accept or ad.accept(a)) then
                     -- a machine built this session: its persistent id differs between the worlds (and may even
                     -- name something else over there), so it goes on the wire under the build sync's name
-                    reg[id] = { actor = a, kind = kind, wire = wmap[a:GetAddress()] }
+                    local addr = a:GetAddress()
+                    local old = S.reg[id]
+                    if old and old.addr ~= addr then old = nil end
+                    local e = { actor = a, kind = kind, id = id, addr = addr, wire = wmap[addr], since = old and old.since or S.clock }
+                    reg[id] = e
+                    rs.since[addr] = e.since
+                    if ad.tagged then
+                        e.cls = old and old.cls or Ident.hashOf(a)
+                        local l = rs.byCls[e.cls]
+                        if not l then l = {} rs.byCls[e.cls] = l end
+                        l[#l + 1] = e
+                    end
                     rs.ids[#rs.ids + 1] = id
                     if S.last[id] == nil then S.last[id] = safeRead(kind, a) end
                     -- a machine WE built this session: its state is sent once as soon as we know it, in case the
@@ -316,8 +421,7 @@ local function rescanSome(rs)
                         S.announcedCount = S.announcedCount + 1
                         local st = S.last[id]
                         if st then
-                            S.ver = S.ver + 1
-                            S.changes[id] = { ver = S.ver, kind = kind, state = st, t = S.clock, sends = 0, wire = w }
+                            queueChange(id, kind, st, w)
                         end
                     end
                 end
@@ -326,7 +430,12 @@ local function rescanSome(rs)
     end
     rs.i = stop + 1
     if rs.i <= #rs.list then return false end
-    S.reg, S.ids = reg, rs.ids
+    S.reg, S.ids, S.byCls, S.since = reg, rs.ids, rs.byCls, rs.since
+    if not S.first then
+        -- what is there from the start is from the shared save: those ids are the same in both worlds
+        S.first = {}
+        for id in pairs(reg) do S.first[id] = true end
+    end
     -- states of session builds that had not been made here yet
     local waiting = S.waitBuild
     S.waitBuild, S.waitCount = {}, 0
@@ -339,8 +448,16 @@ local function rescanSome(rs)
     end
     S.stats.tracked = #rs.ids
     -- objects that just streamed in may have peer state waiting
-    for id, entry in pairs(S.pending) do
-        if reg[id] and applyTo(id, entry) then S.stats.pendingApplied = S.stats.pendingApplied + 1 end
+    local keys = {}
+    local key = S.pendAt ~= nil and S.pending[S.pendAt] ~= nil and S.pendAt or nil
+    for _ = 1, math.min(PENDING_PER_RESCAN, S.pendingCount) do
+        key = next(S.pending, key) or next(S.pending)
+        keys[#keys + 1] = key
+    end
+    S.pendAt = key
+    for _, k in ipairs(keys) do
+        local entry = S.pending[k]
+        if entry and deliver(k, entry) then S.stats.pendingApplied = S.stats.pendingApplied + 1 end
     end
     return true
 end
@@ -359,10 +476,11 @@ local function poll(count)
             if quiet and st and qo and not qo(st) then quiet = nil end   -- the local player's own action
             if st and st ~= S.last[id] and quiet then
                 S.last[id] = st   -- following the other player's change: theirs is the one that counts
+            elseif st and (S.last[id] == nil or settling(r)) then
+                S.last[id] = st   -- being loaded
             elseif st and st ~= S.last[id] then
                 S.last[id] = st
-                S.ver = S.ver + 1
-                S.changes[id] = { ver = S.ver, kind = r.kind, state = st, t = S.clock, sends = 0, wire = r.wire }
+                queueChange(id, r.kind, st, r.wire)
                 S.stats.sentChanges = S.stats.sentChanges + 1
                 if S.log then S.log(string.format("local change %s %s -> %s (v%d)", r.kind, tostring(id), st, S.ver)) end
             end
@@ -372,11 +490,15 @@ end
 
 ---------------------------------------------------------------- public API
 function M.setBuilds(b) S.builds = b end
+function M.setVehicles(v) S.vehicles = v end
+-- for cables.lua: how long (s) the machine at an address has been here; nil = not seen yet
+function M.ageOf(addr) local t = S.since[addr] return t and S.clock - t or nil end
 
 function M.reset()
     S.reg, S.last, S.changes, S.remoteVer, S.pending, S.quiet = {}, {}, {}, {}, {}, {}
     S.remoteCount, S.pendingCount = 0, 0
     S.rescanAcc, S.rs, S.ids, S.pollAt = RESCAN_INTERVAL, nil, {}, 0
+    S.byCls, S.first, S.pendAt, S.since = {}, nil, nil, {}
     S.announced, S.announcedCount, S.waitBuild, S.waitCount, S.waitSince = {}, 0, {}, 0, nil
 end
 
@@ -424,15 +546,22 @@ function M.encode()
         if e.c.wire then
             out[#out + 1] = string.format("S %s%x %d %s %s", e.c.wire[1], e.c.wire[2], e.c.ver, e.c.kind, e.c.state)
         else
-            out[#out + 1] = string.format("S %x %d %s %s", e.id, e.c.ver, e.c.kind, e.c.state)
+            local tag, r = "", S.reg[e.id]
+            if r and r.cls and valid(r.actor) then
+                local okT, s = pcall(function() return Ident.tag(r.cls, r.actor, onVehicle(r)) end)
+                if okT then tag = s end
+            end
+            out[#out + 1] = string.format("S %x%s %d %s %s", e.id, tag, e.c.ver, e.c.kind, e.c.state)
         end
     end
     return out
 end
 
--- Queue the current state of every loaded synced object (host -> newly (re)connected player).
-function M.snapshotAll()
+-- Queue the current state of every loaded synced object (host -> newly (re)connected player). The joining player
+-- only tells what counts from either side (onlyShared: ice).
+function M.snapshotAll(onlyShared)
     if next(S.reg) == nil then
+        if onlyShared then return 0 end
         S.wantSnapshot = true   -- registry not built yet (world just loaded): send after the next rescan
         return 0
     end
@@ -440,10 +569,10 @@ function M.snapshotAll()
     local n = 0
     for id, r in pairs(S.reg) do
         if valid(r.actor) then
-            local st = safeRead(r.kind, r.actor)
-            if st then
-                S.ver = S.ver + 1
-                S.changes[id] = { ver = S.ver, kind = r.kind, state = st, t = S.clock, sends = 0, wire = r.wire }
+            local ad = ADAPTERS[r.kind]
+            local st = (not onlyShared or ad.ahead) and safeRead(r.kind, r.actor)
+            if st and st ~= ad.pristine then
+                queueChange(id, r.kind, st, r.wire)
                 n = n + 1
             end
         end
@@ -452,13 +581,16 @@ function M.snapshotAll()
     return n
 end
 
--- Feed one incoming "S ..." line.
 -- Feed one incoming "S ..." line. Untrusted: strict format, bounded numbers, adapter validation.
 function M.receive(line)
     if #line > 200 then S.stats.rejected = S.stats.rejected + 1 return end
-    local scope, id, ver, kind, state = line:match("^S ([my]?)(%x+) (%d+) ([DWEM]) ([%w%.%- ]+)$")
+    local scope, id, tag, ver, kind, state = line:match("^S ([my]?)(%x+)(@?[%x:v%-]*) (%d+) ([DWEIM]) ([%w%.%- ]+)$")
     local ad = kind and ADAPTERS[kind]
     if not ad or #id > 16 or #ver > 15 then S.stats.rejected = S.stats.rejected + 1 return end
+    if tag ~= "" then
+        tag = ad.tagged and scope == "" and Ident.parse(tag)
+        if not tag then S.stats.rejected = S.stats.rejected + 1 return end
+    else tag = nil end
     id, ver = math.tointeger(tonumber(id, 16)), math.tointeger(tonumber(ver))
     if not (id and id ~= 0 and ver and ver > 0) then S.stats.rejected = S.stats.rejected + 1 return end
     state = ad.validate(state)
@@ -481,7 +613,7 @@ function M.receive(line)
         local okId, pid = pcall(function() return actor.PersistentComponent.PersistentUniqueId end)
         if not okId or math.type(pid) ~= "integer" or pid == 0 then S.stats.rejected = S.stats.rejected + 1 return end
         key, localId = scope .. id, pid
-    elseif S.reg[id] and S.reg[id].wire then
+    elseif not tag and S.reg[id] and S.reg[id].wire then
         -- a bare world id that names one of OUR session builds: the two worlds' runtime ids overlap
         S.stats.rejected = S.stats.rejected + 1
         return
@@ -493,7 +625,7 @@ function M.receive(line)
         S.remoteCount = S.remoteCount + 1
     end
     S.remoteVer[key] = ver
-    applyTo(localId, { kind = kind, state = state })
+    deliver(key, { kind = kind, state = state, id = localId, tag = tag })
 end
 
 function M.statusLine()

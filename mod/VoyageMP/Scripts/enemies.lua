@@ -470,11 +470,12 @@ function M.encode()
                 line = string.format("E N %d %s %x %.0f %.0f %.0f %d %d", e.id, e.kind, e.pid, e.x, e.y, e.z, e.dead and 0 or 1, e.forH or 0)
             end
         end
-        if not line and e.keeper == "me" and not e.dead and S.clock - (e.sAt or -1e9) >= SEND_EVERY then
+        local root = not line and e.keeper == "me" and not e.dead and S.clock - (e.sAt or -1e9) >= SEND_EVERY and e.actor:K2_GetRootComponent()
+        if root and valid(root) then            -- (no root: being unloaded)
             local a = e.actor
             local l = a:K2_GetActorLocation()
             local p, yw, r = V.rotOf(a)
-            local v = a:K2_GetRootComponent():GetPhysicsLinearVelocity(FName("None"))
+            local v = root:GetPhysicsLinearVelocity(FName("None"))
             local moving = v.X * v.X + v.Y * v.Y + v.Z * v.Z > 100
             local hp = health(e)
             if moving or hp ~= e.sentHp or S.clock - (e.sAt or -1e9) > 1 then

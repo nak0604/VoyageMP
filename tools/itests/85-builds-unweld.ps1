@@ -28,7 +28,7 @@ $clientPos = Lua 'client' "local l = pc():K2_GetPawn().Mesh:K2_GetComponentLocat
 $target = "{0:F1} {1:F1} {2:F1}" -f ([double]$c[0]), ([double]$c[1] + 60), ([double]$c[2] + 30)
 $body = "P 990001 $clientPos 0.00`nBS $($c[4]) m 999999 - $target 0.00 0.00 0.00`nEND`n"
 [IO.File]::WriteAllText("$Io\host_in.txt.tmp", $body)
-Move-Item "$Io\host_in.txt.tmp" "$Io\host_in.txt" -Force
+foreach ($try in 1..10) { try { Move-Item "$Io\host_in.txt.tmp" "$Io\host_in.txt" -Force -ErrorAction Stop; break } catch { Start-Sleep -Milliseconds 100 } }   # (the game may be reading the old one)
 $t = $target -split ' '
 $targetCenter = "{ X = $($t[0]), Y = $($t[1]), Z = $($t[2]) }"
 $hp = ''

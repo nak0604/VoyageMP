@@ -12,6 +12,9 @@ default, so neither player sees the other's IP address.
 * Vehicles (the boat, the gyrocopter and the jet ski): whoever drives moves it for both players, and you see
   each other on board. A vehicle placed during the session appears for the other player too.
   Fuel, battery charge and damage are shared, including batteries, tanks and machines fixed to the vehicle.
+* Fuel, water and gas in tanks and canisters that stand on land are shared too, such as the methane that feeds the
+  boilers and heaters of the frozen area.
+* Ice: what one player melts or breaks is melted or broken for both. Each player gets the loot of their own world.
 * Cables: one you plug in at both ends appears for the other player, and unplugging either end removes it for them.
 * Enemies: both players see the same ones in the same places, and share damage and kills. An enemy goes for whoever
   is closer or hit it last. Swarms move separately for each player; only kills are shared.

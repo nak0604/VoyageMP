@@ -24,7 +24,7 @@ $Ue4ssBinaries = @{
     "dwmapi.dll"       = "21FAFB3E49958E2B16721D57D5C1AF3EFCAAAE6D91A430BB6124A67E80F5FB42"
     "ue4ss\UE4SS.dll"  = "3843D81A8280096B0DE3C750EEBF15507E374C250DC551CBF07E7BE7ACC1E2BA"
 }
-$ModFiles = "Scripts\main.lua", "Scripts\worldsync.lua", "Scripts\items.lua", "Scripts\builds.lua", "Scripts\inventories.lua", "Scripts\weather.lua", "Scripts\vehicles.lua", "Scripts\vitals.lua", "Scripts\cables.lua", "Scripts\enemies.lua"
+$ModFiles = "Scripts\main.lua", "Scripts\ident.lua", "Scripts\worldsync.lua", "Scripts\items.lua", "Scripts\builds.lua", "Scripts\inventories.lua", "Scripts\weather.lua", "Scripts\vehicles.lua", "Scripts\vitals.lua", "Scripts\cables.lua", "Scripts\enemies.lua"
 $LauncherFiles = "VoyageMP.ps1", "VoyageMP.Crypto.cs", "VoyageMP.Steam.cs", "VoyageMP.Relay.cs", "VoyageMP.Saves.cs", "VoyageMP.Logs.cs", "VoyageMP.Install.cs", "VoyageMP.UpdateConfig.cs", "VoyageMP.Update.cs", "VoyageMP.UI.cs"
 
 if (Test-Path $Stage) { Remove-Item $Stage -Recurse -Force }

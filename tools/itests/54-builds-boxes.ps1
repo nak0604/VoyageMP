@@ -60,7 +60,7 @@ if (-not $okA) { Record "box-no-errors" $false "skipped (placement failed) || ho
 Start-Sleep 3
 Lua 'client' "_G.TBOX.VoyageInventoryWeightLimited:AddItem(StaticFindObject('$ironPath'), { ItemCount = 6 }, true, true) return 'ok'" | Out-Null
 $okB = WaitFor { (Iron (NewBox 'host')) -eq 6 } 45 2000
-Record "box-contents-client-to-host" $okB "client iron $(Iron (NewBox 'client')), host iron $(Iron (NewBox 'host')) (want 6)"
+Record "box-contents-client-to-host" $okB "client iron $(Iron (NewBox 'client')), host iron $(Iron (NewBox 'host')) (want 6)$(if (-not $okB) { " | client box $(NewBox 'client') | host box $(NewBox 'host')"; foreach ($r in 'client', 'host') { " | ${r}: " + ((Status $r) -split "`n" | Select-String '^inventories ' | ForEach-Object Line) } })"
 
 # ---- C: the host takes 2 iron out of its copy -> the client's box has 4
 Lua 'host' "_G.TBOX.VoyageInventoryWeightLimited:RemoveItem(StaticFindObject('$ironPath'), 2, -1, true) return 'ok'" | Out-Null
@@ -72,7 +72,7 @@ Record "box-contents-host-to-client" ($okC -and (Iron (NewBox 'client')) -eq 4 -
 Lua 'client' "FindFirstOf('VoyagePersistentSubsystem'):DestroyActor(_G.TBOX, 0.0) return 'removed'" | Out-Null
 $okD = WaitFor { (NewBox 'host') -eq 'none' } 30 1500
 Record "box-remove-client-to-host" $okD "host now: $(NewBox 'host')"
-$bh = BuildLine 'host'; $bc = BuildLine 'client'
+WaitFor { $script:bh = BuildLine 'host'; $script:bc = BuildLine 'client'; $script:bh -and $script:bc } 10 | Out-Null     # (a status file can be read half written)
 $ih = ((Status 'host') -split "`n" | Select-String '^inventories ' | ForEach-Object Line)
 $ic = ((Status 'client') -split "`n" | Select-String '^inventories ' | ForEach-Object Line)
 Record "box-no-errors" (($bh -match 'errors=0') -and ($bc -match 'errors=0') -and ($ih -match 'errors=0') -and ($ic -match 'errors=0')) "host: $bh || client: $bc"

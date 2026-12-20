@@ -4,7 +4,11 @@ local VMP_Timed = function(name, fn, ...) return (_G.VMP_Timed or function(_, f,
 -- other copy is kept at those. What the other player does by hand there (refuelling, charging, repairing, damage
 -- while it lies still) shows up as a sudden change and is handed to the keeper as a difference.
 --
--- Wire (untrusted; see SECURITY.md). <id> as in vehicles.lua: s/m/y + hex id.
+-- Fuel, water and gas in tanks and canisters that stand on land (what feeds heaters and boilers) are kept alike too.
+-- Those have no vehicle: the host has the real values, as long as the area is loaded there. Otherwise the joining
+-- player reports theirs, and the host takes them over on arriving there.
+--
+-- Wire (untrusted; see SECURITY.md). <id> as in vehicles.lua: s/m/y + hex id; with a tag (ident.lua) if it stands.
 --   F <id> <key>:<value>[,<key>:<value>...]      values; key = resource type number, or h = health
 --   G <number> <id> <key> <difference>           numbered so repeats count once
 local M = {}
@@ -25,9 +29,26 @@ local STORED = { 0, 1, 2, 3, 4, 10, 11, 12, 16, 17, 18 }   -- EModuleResourceTyp
 local STORED_SET = {}
 for _, t in ipairs(STORED) do STORED_SET[t] = true end
 
+local Ident
+do
+    local ok, mod = pcall(require, "ident")
+    if not ok then mod = dofile("ue4ss/Mods/VoyageMP/Scripts/ident.lua") end
+    Ident = mod
+end
+
+-- standing stores
+local FUEL = { 1, 2, 3, 4, 10, 11, 16 }     -- not electricity: that comes and goes by itself everywhere
+local MIN_STANDING = 50            -- a canister holds 300; boilers and pumps have buffers of 10 and less
+local MAX_STANDING = 96
+local TELL_EVERY = 15.0            -- s: each one is repeated this often
+local HOST_GONE = 45.0             -- s without word of it: the host does not have that area loaded
+local ADOPT = 15.0                 -- s after it appeared at the host: the other player's value still counts
+local MAX_HEARD, HEARD_FOR = 96, 3600
+
 local S = {}
 M.state = S
-local linked, Vehicles, Builds = false, nil, nil
+local linked, isHost, Vehicles, Builds = false, false, nil, nil
+function M.setHost(h) isHost = h == true end
 local function valid(o) return o ~= nil and o:IsValid() end
 function M.setLinked(l) linked = l == true end
 function M.setModules(v, b) Vehicles, Builds = v, b end
@@ -35,7 +56,7 @@ function M.setModules(v, b) Vehicles, Builds = v, b end
 function M.reset()
     S.clock, S.scanAcc, S.pollAcc = 0, SCAN_EVERY, 0
     S.reg, S.count, S.todo, S.todoAt, S.next = {}, 0, nil, 0, nil
-    S.pools = {}
+    S.pools, S.first, S.heard, S.heardCount, S.adopted = {}, nil, {}, 0, 0
     S.dirty, S.g, S.gSeq, S.gSeen, S.linkedAt, S.refreshKey = {}, {}, S.gSeq or 0, 0, -1e9, nil
     S.sent, S.set, S.forwarded, S.received, S.rejected, S.unknown, S.errors, S.lastErr = 0, 0, 0, 0, 0, 0, 0, ""
 end
@@ -49,6 +70,7 @@ local function persistentId(a)
     return nil
 end
 
+local MODULE_ACTOR
 local function look(comp)
     if not valid(comp) then return end
     local a = comp:GetOwner()
@@ -56,17 +78,23 @@ local function look(comp)
     local l = a:K2_GetActorLocation()
     if l.X * l.X + l.Y * l.Y + l.Z * l.Z < 5000 * 5000 then return end    -- removed: parked at the origin
     local v = Vehicles.vehicleOf(a)
-    local id = v and persistentId(a)
-    if not id or S.next[id] or S.nextCount >= MAX_ENTRIES then return end
+    if not v then
+        if S.nextStanding >= MAX_STANDING then return end
+        if not valid(MODULE_ACTOR) then MODULE_ACTOR = StaticFindObject("/Script/Voyage.VoyageModuleActor") end
+        if not a:IsA(MODULE_ACTOR) then return end
+    end
     local caps = {}
     local any = false
-    for _, t in ipairs(STORED) do
+    for _, t in ipairs(v and STORED or FUEL) do
         local m = comp:GetMaxResourceAmount(t)
-        if m and m >= MIN_STORE and m <= BIG then caps[t] = m any = true end
+        if m and m >= (v and MIN_STORE or MIN_STANDING) and m <= BIG then caps[t] = m any = true end
     end
+    if not v and not any then return end
+    local id = persistentId(a)
+    if not id or S.next[id] or S.nextCount >= MAX_ENTRIES then return end
     local dc
     local ok, c = pcall(function() return a.DestructibleObjectComponent end)
-    if ok and valid(c) and c.bIsDestructible and (c.Health > 0 or comp:GetMaxDurability() > 1) then
+    if v and ok and valid(c) and c.bIsDestructible and (c.Health > 0 or comp:GetMaxDurability() > 1) then
         dc = c
         caps.h = math.max(comp:GetMaxDurability(), 1)
         any = true
@@ -74,8 +102,9 @@ local function look(comp)
     if not any then return end
     local addr = a:GetAddress()
     local e = S.reg[id]
-    if not e or e.addr ~= addr then e = { last = {}, sent = {}, target = {}, hold = {} } end
-    e.id, e.actor, e.addr, e.comp, e.dc, e.caps, e.vehicle = id, a, addr, comp, dc, caps, v:GetAddress()
+    if not e or e.addr ~= addr then e = { last = {}, sent = {}, target = {}, hold = {}, since = S.clock, cls = Ident.hashOf(a) } end
+    e.id, e.actor, e.addr, e.comp, e.dc, e.caps, e.vehicle = id, a, addr, comp, dc, caps, v and v:GetAddress() or nil
+    if not v then S.nextStanding = S.nextStanding + 1 end
     S.next[id] = e
     S.nextCount = S.nextCount + 1
 end
@@ -86,12 +115,16 @@ local function scanStep(dt)
     if not S.todo then
         if S.scanAcc < SCAN_EVERY then return end
         S.scanAcc = 0
-        S.todo, S.todoAt, S.next, S.nextCount = FindAllOf("VoyageModuleComponent") or {}, 1, {}, 0
+        S.todo, S.todoAt, S.next, S.nextCount, S.nextStanding = FindAllOf("VoyageModuleComponent") or {}, 1, {}, 0, 0
     end
     for _ = 1, SCAN_CHUNK do
         local c = S.todo[S.todoAt]
         if c == nil then
             S.reg, S.count, S.todo, S.next = S.next, S.nextCount, nil, nil
+            if not S.first then      -- what is there from the start is from the shared save: same ids in both worlds
+                S.first = {}
+                for id in pairs(S.reg) do S.first[id] = true end
+            end
             return
         end
         S.todoAt = S.todoAt + 1
@@ -126,15 +159,35 @@ local function change(e, k, value)
     S.set = S.set + 1
 end
 
+-- who has the real values: "me" / "peer" (nil: nobody yet); is it under way
+local function keeperOf(e)
+    if e.vehicle then return Vehicles.keeper(e.vehicle) end
+    if isHost or not e.hostAt or S.clock - e.hostAt > HOST_GONE then return "me", false end
+    return "peer", false
+end
+
 local function wireId(e)
     local scope, wid
     if Builds then scope, wid = Builds.wireOf(e.addr) end
     if scope then return string.format("%s%x", scope, wid) end
+    if not e.vehicle then return string.format("s%x%s", e.id, Ident.tag(e.cls, e.actor, false)) end
     return string.format("s%x", e.id)
 end
-local function resolve(scope, id)
+local function resolve(scope, id, tag)
+    if scope == "s" and tag then
+        local function ours(x) return x and not x.vehicle and not (Builds and Builds.wireOf(x.addr)) end
+        local function all()
+            local k, v
+            return function()
+                repeat k, v = next(S.reg, k) until k == nil or ours(v)
+                return k, v
+            end
+        end
+        return Ident.find(tag, ours(S.reg[id]) and S.reg[id] or nil, S.first ~= nil and S.first[id] == true, all, function() return false end)
+    end
     if scope == "s" then
         local e = S.reg[id]
+        if e and not e.vehicle then return nil end      -- a standing one has to say where
         if e and not (Builds and Builds.wireOf(e.addr)) then return e end
         return nil
     end
@@ -157,7 +210,7 @@ end
 local function pools()
     local out = {}
     for _, e in pairs(S.reg) do
-        if e.keeper == "peer" and Vehicles.keeper(e.vehicle) == "peer" and usable(e) then
+        if e.keeper == "peer" and keeperOf(e) == "peer" and usable(e) then
             local grid = tostring(e.comp.CachedGridID)
             for k in pairs(e.caps) do
                 if k ~= "h" then
@@ -217,11 +270,33 @@ local function watchPools()
     return now
 end
 
+-- the host arrives where the other player has been meanwhile: their values are the current ones
+local function adopt()
+    if S.clock - (S.adoptAt or -1e9) < 2 then return end
+    S.adoptAt = S.clock
+    for key, h in pairs(S.heard) do
+        local e = resolve(h.scope, h.id, h.tag)
+        if e or S.clock - h.at > HEARD_FOR then
+            S.heard[key] = nil
+            S.heardCount = S.heardCount - 1
+        end
+        if e and not e.vehicle and usable(e) and S.clock - e.since < ADOPT then
+            for k, v in pairs(h.vals) do if e.caps[k] then change(e, k, v) end end
+            S.adopted = S.adopted + 1
+        end
+    end
+end
+
 local function poll(dt)
+    if isHost and S.heardCount > 0 then adopt() end
     local now = watchPools()
     for id, e in pairs(S.reg) do
-        local keeper, moving = Vehicles.keeper(e.vehicle)
+        local keeper, moving = keeperOf(e)
         if keeper and usable(e) then
+            if not e.vehicle and keeper == "me" and S.clock - (e.toldAt or -1e9) > TELL_EVERY then
+                e.toldAt = S.clock
+                S.dirty[id] = S.dirty[id] or 1
+            end
             if e.keeper ~= keeper then
                 e.keeper, e.sent, e.target, e.last, e.hold = keeper, {}, {}, {}, {}
             end
@@ -316,9 +391,13 @@ local function reject() S.rejected = S.rejected + 1 end
 function M.receive(text)
     if #text > 300 then return reject() end
     if text:sub(1, 2) == "F " then
-        local scope, idh, list = text:match("^F ([smy])(%x+) ([%d%.%-h:,]+)$")
+        local scope, idh, tag, list = text:match("^F ([smy])(%x+)(@?[%x:%-]*) ([%d%.%-h:,]+)$")
         local id = parseId(idh)
         if not id then return reject() end
+        if tag ~= "" then
+            tag = scope == "s" and Ident.parse(tag)
+            if not tag then return reject() end
+        else tag = nil end
         local vals, n = {}, 0
         for part in list:gmatch("[^,]+") do
             local ks, vs = part:match("^([%dh]+):(%-?%d+%.?%d*)$")
@@ -328,25 +407,49 @@ function M.receive(text)
             if not k or not v or n > 12 then return reject() end
             vals[k] = v
         end
-        local e = resolve(scope, id)
-        if not e then S.unknown = S.unknown + 1 return end
-        if Vehicles.keeper(e.vehicle) ~= "peer" then return end    -- ours to say
+        local e = resolve(scope, id, tag)
+        if not e then
+            S.unknown = S.unknown + 1
+            if isHost and (tag or scope ~= "s") then
+                -- perhaps standing somewhere we don't have loaded: remember it for when we get there
+                local key = scope .. idh
+                if not S.heard[key] then
+                    if S.heardCount >= MAX_HEARD then return end
+                    S.heardCount = S.heardCount + 1
+                end
+                S.heard[key] = { scope = scope, id = id, tag = tag, vals = vals, at = S.clock }
+            end
+            return
+        end
+        if not e.vehicle then
+            if isHost then
+                if S.clock - e.since < ADOPT and usable(e) then
+                    for k, v in pairs(vals) do if e.caps[k] then change(e, k, v) end end
+                end
+                return
+            end
+            e.hostAt = S.clock
+        elseif Vehicles.keeper(e.vehicle) ~= "peer" then return end    -- ours to say
         for k, v in pairs(vals) do
             if e.caps[k] then e.target[k] = v end
         end
         S.received = S.received + 1
     else
-        local seq, scope, idh, ks, ds = text:match("^G (%d+) ([smy])(%x+) ([%dh]+) (%-?%d+%.?%d*)$")
+        local seq, scope, idh, tag, ks, ds = text:match("^G (%d+) ([smy])(%x+)(@?[%x:%-]*) ([%dh]+) (%-?%d+%.?%d*)$")
         seq = seq and #seq <= 12 and math.tointeger(tonumber(seq))
         local id, k, d = parseId(idh), ks and parseKey(ks), num(ds, -BIG, BIG)
         if not (seq and id and k and d) then return reject() end
+        if tag ~= "" then
+            tag = scope == "s" and Ident.parse(tag)
+            if not tag then return reject() end
+        else tag = nil end
         if seq <= S.gSeen then return end
         -- a jump is fine (lost ones), but not one that would lock out everything after it
         if seq > S.gSeen + 1000000 then return reject() end
         S.gSeen = seq
-        local e = resolve(scope, id)
+        local e = resolve(scope, id, tag)
         if not e or not usable(e) or not e.caps[k] then S.unknown = S.unknown + 1 return end
-        if Vehicles.keeper(e.vehicle) ~= "me" then return end
+        if keeperOf(e) ~= "me" or (not e.vehicle and not isHost) then return end
         local cur = read(e, k)
         if not cur then return end
         change(e, k, cur + math.max(-e.caps[k], math.min(d, e.caps[k])))
@@ -358,7 +461,7 @@ end
 function M.onPeerStream()
     S.pools = {}
     S.gSeen, S.g, S.linkedAt = 0, {}, S.clock
-    for _, e in pairs(S.reg) do e.keeper = nil end     -- starts over: everything is sent again
+    for _, e in pairs(S.reg) do e.keeper, e.hostAt = nil, nil end     -- starts over: everything is sent again
 end
 
 function M.tick(dt)
@@ -380,8 +483,10 @@ function M.tick(dt)
 end
 
 function M.statusLine()
-    return string.format("vitals errors=%d known=%d sent=%d received=%d set=%d forwarded=%d unknown=%d rejected=%d lastErr=%s",
-        S.errors, S.count, S.sent, S.received, S.set, S.forwarded, S.unknown, S.rejected, S.lastErr)
+    local n = 0
+    for _, e in pairs(S.reg) do if not e.vehicle then n = n + 1 end end
+    return string.format("vitals errors=%d known=%d standing=%d heard=%d adopted=%d sent=%d received=%d set=%d forwarded=%d unknown=%d rejected=%d lastErr=%s",
+        S.errors, S.count, n, S.heardCount, S.adopted, S.sent, S.received, S.set, S.forwarded, S.unknown, S.rejected, S.lastErr)
 end
 
 M.reset()

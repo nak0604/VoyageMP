@@ -11,7 +11,7 @@ $seqW = 1900000
 function InjectW([string]$lines) {
     $script:seqW++
     [IO.File]::WriteAllText("$Io\client_in.txt.tmp", "P $script:seqW $hp 0.00`n$lines`nEND`n")
-    Move-Item "$Io\client_in.txt.tmp" "$Io\client_in.txt" -Force
+    foreach ($try in 1..10) { try { Move-Item "$Io\client_in.txt.tmp" "$Io\client_in.txt" -Force -ErrorAction Stop; break } catch { Start-Sleep -Milliseconds 100 } }   # (the game may be reading the old one)
     Start-Sleep -Milliseconds 1200
 }
 $good = "DA_WeatherPreset_Fog Curve-Weather4"

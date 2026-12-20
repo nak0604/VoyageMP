@@ -64,6 +64,12 @@ Even the person you invite is treated as untrusted input:
   driving can't be removed. The only other effect is taking off a mooring line that they also had and took off.
 * Fuel, charge and damage: the other player can change these on vehicles and what is fixed to them. Amounts stay
   within what your own machine holds, and health never goes below 1, so nothing can be destroyed this way.
+  The fuel, water and gas in tanks standing on land can be changed the same way (not their health). Amounts for
+  tanks you don't have loaded are remembered for at most 96 of them, for an hour.
+* Ice: the other player can melt or break the ice of the frozen area in your world, which can also open the doors it
+  blocks. It never grows back.
+* Which machine is meant: ids the game makes up differ between two worlds, so machine, switch, cable and tank
+  messages also say what kind of machine it is and where, and only a machine of that kind at that place is changed.
 * Cables: the other player can unplug any of your cables, and plug cables only between free, fitting sockets of
   machines near them (anywhere for the first minute after connecting). Only the game's own cable types are accepted,
   a limited number per session.
