@@ -28,15 +28,19 @@ $okM = WaitFor { $script:a = EnSt 'host' $A1; $script:b = EnSt 'client' $A1; (En
 Record "enemies-led-along" $okM "host $a | client $b"
 Record "enemies-one-mind" ((EnF $a 5) -ne (EnF $b 5)) "thinking: host $(EnF $a 5), client $(EnF $b 5)"
 # hit by the client: damage counts, and it turns on the client
+# (it was put down from 9 m up and may have taken a little fall damage: start from what it has now, once both agree)
+WaitFor { $script:a = EnSt 'host' $A1; $script:b = EnSt 'client' $A1; (EnF $script:a 3) -match '^[\d.]+$' -and (EnF $script:a 3) -eq (EnF $script:b 3) } 10 500 | Out-Null
+$hp0 = 300.0; [double]::TryParse((EnF $a 3), [ref]$hp0) | Out-Null
+$near = { param($s, [double]$want) $v = 0.0; [double]::TryParse((EnF $s 3), [ref]$v) -and [math]::Abs($v - $want) -lt 0.6 }
 EnLua 'client' "hit(npc($A1), 40) return 'ok'" | Out-Null
-$okD = WaitFor { $script:a = EnSt 'host' $A1; $script:b = EnSt 'client' $A1; [double](EnF $script:a 3) -eq 260 -and [double](EnF $script:b 3) -eq 260 } 15 500
-Record "enemies-damage-client" $okD "300-40: host $(EnF $a 3), client $(EnF $b 3)"
+$okD = WaitFor { $script:a = EnSt 'host' $A1; $script:b = EnSt 'client' $A1; (& $near $script:a ($hp0 - 40)) -and (& $near $script:b ($hp0 - 40)) } 15 500
+Record "enemies-damage-client" $okD "$hp0-40: host $(EnF $a 3), client $(EnF $b 3)"
 $okT = WaitFor { $script:a = EnSt 'host' $A1; $script:b = EnSt 'client' $A1; (EnF $script:a 5) -eq 'false' -and (EnF $script:b 5) -eq 'true' -and (EnF $script:b 6) -match 'FirstPerson' } 15 500
 Record "enemies-turns-on-client" $okT "host $a | client $b"
 Start-Sleep 4
 EnLua 'host' "hit(npc($A1), 30) return 'ok'" | Out-Null
-$okD2 = WaitFor { $script:a = EnSt 'host' $A1; $script:b = EnSt 'client' $A1; [double](EnF $script:a 3) -eq 230 -and [double](EnF $script:b 3) -eq 230 } 15 500
-Record "enemies-damage-host" $okD2 "260-30: host $(EnF $a 3), client $(EnF $b 3)"
+$okD2 = WaitFor { $script:a = EnSt 'host' $A1; $script:b = EnSt 'client' $A1; (& $near $script:a ($hp0 - 70)) -and (& $near $script:b ($hp0 - 70)) } 15 500
+Record "enemies-damage-host" $okD2 "$($hp0 - 40)-30: host $(EnF $a 3), client $(EnF $b 3)"
 Start-Sleep 12     # the client's hit is forgotten; the host's next one draws it
 EnLua 'host' "hit(npc($A1), 10) return 'ok'" | Out-Null
 $okT2 = WaitFor { $script:a = EnSt 'host' $A1; $script:b = EnSt 'client' $A1; (EnF $script:a 5) -eq 'true' -and (EnF $script:b 5) -eq 'false' } 15 500

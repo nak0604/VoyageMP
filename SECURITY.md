@@ -62,6 +62,8 @@ Even the person you invite is treated as untrusted input:
 * Vehicles: the other player can move any vehicle in your world, and you along with it if you are standing on it.
   Positions and speeds are range-checked, at most 4 vehicles are accepted per message, and a vehicle you are
   driving can't be removed. The only other effect is taking off a mooring line that they also had and took off.
+  A vehicle is never moved to the middle of the map (where the game puts away what it unloads, and where
+  everything built on it would then be stored), nor while it is loading or unloading in your world.
 * Fuel, charge and damage: the other player can change these on vehicles and what is fixed to them. Amounts stay
   within what your own machine holds, and health never goes below 1, so nothing can be destroyed this way.
   The fuel, water and gas in tanks standing on land can be changed the same way (not their health). Amounts for

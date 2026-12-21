@@ -21,6 +21,7 @@ local COORD, MAX_SPEED, MAX_SPIN = 5.0e7, 20000, 720
 local TELEPORT = 2000          -- cm off: put it there instead of pulling it
 local STUCK, STUCK_TIME = 200, 4.0   -- cm (more at speed), s
 local STALE = 3.0              -- s without news: ours is left to its own physics
+local SETTLE_NEW = 5.0         -- s after a vehicle (re)appears before it is reported or moved
 local DRIVER_FRESH = 1.0
 local YIELD_AFTER = 3.0        -- s after driving before the host's copy counts again
 local RIDE_HOLD = 1.0          -- s in the air (jumping on deck) before we stop counting as riding
@@ -37,6 +38,7 @@ function M.reset()
     S.reg, S.out = {}, {}
     S.ride, S.rideAt, S.rideOut = nil, -1e9, nil
     S.sent, S.applied, S.teleports, S.released, S.rejected, S.unknown, S.errors, S.lastErr = 0, 0, 0, 0, 0, 0, 0, ""
+    S.held = 0
 end
 function M.setHost(h) isHost = h == true end
 function M.setLinked(l) linked = l == true end
@@ -153,10 +155,20 @@ end
 
 local function owner(r) return r.owner or (isHost and "me" or "peer") end
 
--- the game parks what it removes at the world origin (and still lists it for a while)
+-- the game parks what it removes at the world origin (and still lists it for a while); an area that is
+-- loading has its vehicles there for a moment too
+local ORIGIN = 5000
+local function nearOrigin(x, y, z) return x * x + y * y + z * z < ORIGIN * ORIGIN end
 local function parked(a)
     local l = a:K2_GetActorLocation()
-    return l.X * l.X + l.Y * l.Y + l.Z * l.Z < 5000 * 5000
+    return nearOrigin(l.X, l.Y, l.Z)
+end
+-- Checked every tick, not only at the scan: a vehicle whose area unloads or loads must neither be reported nor
+-- moved. Reporting it would send the other player's copy (and everything built on it) to the world origin,
+-- where the game then stores it all; moving it would fight the game putting it away.
+local function settled(r)
+    local a = r.actor
+    return valid(a) and valid(r.root) and not a:IsActorBeingDestroyed() and not parked(a) and S.clock - r.since >= SETTLE_NEW
 end
 
 local function scan()
@@ -167,7 +179,9 @@ local function scan()
             local root = id and v:K2_GetRootComponent()
             if id and not reg[id] and valid(root) then
                 local r = S.reg[id] or { drivenAt = -1e9, cableSeen = {} }
-                r.actor, r.root, r.addr, r.cables = v, root, v:GetAddress(), {}
+                local addr = v:GetAddress()
+                if r.addr ~= addr then r.since = S.clock end   -- (re)loaded: give it time to be placed
+                r.actor, r.root, r.addr, r.cables = v, root, addr, {}
                 reg[id] = r
                 byAddr[r.addr] = r
                 n = n + 1
@@ -302,6 +316,8 @@ function M.receive(text)
     end
     local r = resolve(scope, id)
     if not r or not valid(r.actor) then S.unknown = S.unknown + 1 return end
+    -- the sender's copy is being put away or placed: never follow it there
+    if nearOrigin(f[1], f[2], f[3]) then S.held = S.held + 1 return end
     local theyDrive = drv == "1"
     if theyDrive then
         if r.driving and isHost then return end          -- both at the wheel: the host drives
@@ -448,9 +464,14 @@ local function step(dt)
     if slow then S.slowAcc = 0 end
     local out = {}
     for id, r in pairs(S.reg) do
-        if valid(r.actor) and valid(r.root) then
-            if owner(r) == "me" then
-                if fast or slow then
+        -- only a vehicle about to be reported or moved is looked at (touching one the game is putting away can crash it)
+        local mine = owner(r) == "me"
+        local act = mine and (fast or slow) or not mine and r.target ~= nil and S.clock - r.target.at <= STALE
+        if act and not settled(r) then
+            r.offSince = nil
+        elseif act then
+            if mine then
+                do
                     local busy = r.driving or speedOf(r) > MOVING
                     -- one more at once when it stops, so the other copy doesn't overshoot for 2 s
                     if busy or slow or r.wasBusy then
@@ -486,8 +507,8 @@ function M.statusLine()
         if r.driving then d = d + 1 end
         if owner(r) == "peer" and r.target and S.clock - r.target.at < STALE then f = f + 1 end
     end
-    return string.format("vehicles errors=%d known=%d driving=%d following=%d sent=%d applied=%d teleports=%d released=%d unknown=%d rejected=%d lastErr=%s",
-        S.errors, n, d, f, S.sent, S.applied, S.teleports, S.released, S.unknown, S.rejected, S.lastErr)
+    return string.format("vehicles errors=%d known=%d driving=%d following=%d sent=%d applied=%d teleports=%d released=%d unknown=%d rejected=%d held=%d lastErr=%s",
+        S.errors, n, d, f, S.sent, S.applied, S.teleports, S.released, S.unknown, S.rejected, S.held, S.lastErr)
 end
 
 M.reset()

@@ -1,4 +1,4 @@
-# Hostile vehicle lines from a malicious peer. Runs after 90 / 92 (client's relay stopped).
+﻿# Hostile vehicle lines from a malicious peer. Runs after 90 / 92 (client's relay stopped).
 $vr = { param($k) if ((Status 'client') -match "vehicles [^\n]*\b$k=(\d+)") { [int]$Matches[1] } else { -1 } }
 $ids = (Get-Content "$Logs\relay_pids.txt") -split ' '
 if ($ids.Count -ge 2) { Stop-Process -Id ([int]$ids[1]) -Force -ErrorAction SilentlyContinue }
@@ -33,10 +33,12 @@ InjectV "R x`nR s$vhId 0 0"
 InjectV "V sdead 1 0 0 0 0 0 0 0 0 0 0 0 0 -`nV mdead 1 0 0 0 0 0 0 0 0 0 0 0 0 -`nV ydead 1 0 0 0 0 0 0 0 0 0 0 0 0 -"   # not vehicles
 InjectV ((1..80 | ForEach-Object { "V sbad$_ 1 0 0 0 0 0 0 0 0 0 0 0 0 -" }) -join "`n")   # flood: at most 4 looked at
 InjectV "R sdead 0 0 0 0"                                         # riding something we don't have
+$held0 = & $vr 'held'
+InjectV "V s$vhId 1 10 20 30 0 0 0 0 0 0 0 0 0 -"                # a copy the sender's game put away: never followed there
 Start-Sleep 2
 $v1 = Lua 'client' $vhRead
 $alive = $v1 -notmatch 'ERROR'
 $a = $v0 -split ' '; $b = $v1 -split ' '
 $still = $alive -and [math]::Abs([double]$a[0] - [double]$b[0]) -lt 300 -and [math]::Abs([double]$a[1] - [double]$b[1]) -lt 300
 $rej = (& $vr 'rejected') - $rej0; $un = (& $vr 'unknown') - $un0
-Record "hostile-vehicle-lines" ($alive -and $still -and $rej -ge 14 -and $un -le 7 -and (& $vr 'teleports') -eq $tel0 -and (& $vr 'released') -eq $rel0 -and (& $vr 'errors') -eq 0) "alive=$alive rejected +$rej unknown +$un; boat $v0 -> $v1 ($vhWorld); $(((Status 'client') -split "`n" | Select-String '^vehicles ' | ForEach-Object Line))"
+Record "hostile-vehicle-lines" ($alive -and $still -and $rej -ge 14 -and $un -le 7 -and (& $vr 'held') -gt $held0 -and (& $vr 'teleports') -eq $tel0 -and (& $vr 'released') -eq $rel0 -and (& $vr 'errors') -eq 0) "alive=$alive rejected +$rej unknown +$un; boat $v0 -> $v1 ($vhWorld); $(((Status 'client') -split "`n" | Select-String '^vehicles ' | ForEach-Object Line))"

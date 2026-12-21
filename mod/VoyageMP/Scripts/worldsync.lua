@@ -402,7 +402,10 @@ local function rescanSome(rs)
                     local addr = a:GetAddress()
                     local old = S.reg[id]
                     if old and old.addr ~= addr then old = nil end
-                    local e = { actor = a, kind = kind, id = id, addr = addr, wire = wmap[addr], since = old and old.since or S.clock }
+                    -- what the first rescan finds was loaded with the game: settled already. Only what appears
+                    -- later (an area we arrive in) waits SETTLE_NEW, else a switch the player makes right after
+                    -- joining would be taken for loading and never sent.
+                    local e = { actor = a, kind = kind, id = id, addr = addr, wire = wmap[addr], since = old and old.since or (S.first and S.clock or -1e9) }
                     reg[id] = e
                     rs.since[addr] = e.since
                     if ad.tagged then

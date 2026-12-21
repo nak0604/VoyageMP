@@ -1,4 +1,4 @@
-# Recyclers and composters: only the host's machine does the work. Whatever goes into the joining player's
+﻿# Recyclers and composters: only the host's machine does the work. Whatever goes into the joining player's
 # machine is handed to the host; the piles the host's machine throws out appear once on both sides.
 $cablePath = '/Game/Data/Assets/Cable/DA_Cable_Extender_Electricity.DA_Cable_Extender_Electricity'
 
@@ -186,6 +186,7 @@ return 'thrown'
     Record "machines-thrown-pile" $false "drop: $drop; scrap pile client [$scrapC] host [$scrapH]"
 }
 Lua 'client' "if _G.TPOS then pc():K2_GetPawn():K2_SetActorLocation(_G.TPOS, false, {}, true) end return 'back'" | Out-Null
+Start-Sleep 8   # what lies around here loads back in first, or it would count as new piles below
 
 # D) leftovers: the composter holds bio material from the save (off). The joining side cleared its copy;
 #    when the host turns it on, only the host composts and the output appears once on each side
